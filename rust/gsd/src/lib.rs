@@ -8,6 +8,8 @@ pub mod bench_claim_check;
 pub mod capture_queue;
 pub mod cli_agent_lint;
 pub mod codebase_inventory;
+mod core_contract;
+pub mod cursor_brief;
 pub mod cursor_sdk_scan;
 pub mod docs_ingest_inventory;
 pub mod files;

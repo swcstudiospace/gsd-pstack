@@ -10,6 +10,7 @@ use gsd::bench_claim_check;
 use gsd::capture_queue;
 use gsd::cli_agent_lint;
 use gsd::codebase_inventory;
+use gsd::cursor_brief;
 use gsd::cursor_sdk_scan;
 use gsd::docs_ingest_inventory;
 use gsd::handoff_packet;
@@ -45,6 +46,7 @@ subcommands:
   capture-queue           an append-only queue of notes, backlog items and seeds
   cli-agent-lint          what a CLI's help text is missing for an agent
   codebase-inventory      files, sizes and links below a directory
+  cursor-brief            a hand-off brief for Cursor from one phase PLAN
   cursor-sdk-scan         known @cursor/sdk mistakes in TypeScript and JavaScript
   docs-ingest-inventory   documents, their headings and broken links
   handoff-packet          goal, work done and left, decisions and blockers of .planning/
@@ -98,6 +100,7 @@ fn main() -> ExitCode {
         Some((&b"planning-health", rest)) => planning_health::run(rest),
         Some((&b"pr-tidy-check", rest)) => pr_tidy_check::run(rest),
         Some((&b"lifecycle-next", rest)) => lifecycle_next::run(rest),
+        Some((&b"cursor-brief", rest)) => cursor_brief::run(rest),
         Some((&b"progress-report", rest)) => progress_report::run(rest),
         Some((&b"ralph-milestone", rest)) => ralph_milestone::run(rest),
         Some((&b"pstack-docs-check", rest)) => pstack_docs_check::run(rest),
