@@ -5108,5 +5108,225 @@ class GraphifyLiteParity(unittest.TestCase):
         )
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class BlastRadiusScanParity(unittest.TestCase):
+    """blast_radius_scan.py and `gsd blast-radius-scan` on one tree."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.root = self.base / "root"
+        self.root.mkdir()
+
+    def write(self, rel: str, data: bytes | str = "data\n") -> None:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def changed(self, text: str | bytes, name: str = "changed.txt") -> str:
+        path = self.base / name
+        path.write_bytes(text.encode() if isinstance(text, str) else text)
+        return str(path)
+
+    def run_both(self, *args: str) -> tuple[subprocess.CompletedProcess[bytes], subprocess.CompletedProcess[bytes]]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "blast_radius_scan.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "blast-radius-scan"],
+        )
+        python, ported = (subprocess.run([*command, *args], cwd=self.base, capture_output=True) for command in commands)
+        return python, ported
+
+    def assert_same(self, *args: str, stderr: bool = False) -> subprocess.CompletedProcess[bytes]:
+        python, ported = self.run_both(*args)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        if stderr:
+            self.assertEqual(ported.stderr, python.stderr, args)
+        return ported
+
+    def scan(self, changed_text: str, name: str = "changed.txt") -> subprocess.CompletedProcess[bytes]:
+        return self.assert_same("--root", str(self.root), "--changed", self.changed(changed_text, name))
+
+    def fixture(self, dirty: bool = False) -> None:
+        # The tree of the script's own --self-test.
+        self.write("lib/core.py", "def f():\n    return 1\n")
+        self.write("lib/util.py", "from lib.core import f\n\n\ndef g():\n    return f()\n")
+        self.write("app/main.py", "from lib.util import g\n")
+        self.write("app/readme.py", "# notes\n# see lib/core.py for the core logic\n")
+        self.write("app/other.py", "VALUE = 1\n")
+        self.write("web/ui.ts", 'import { f } from "../lib/core.py";\n')
+        if dirty:
+            self.write("web/dangling.ts", 'import { y } from "./gone.ts";\n')
+            self.write("app/bad.py", b"\xff\xfe not utf-8\n")
+
+    def test_the_clean_self_test_tree(self) -> None:
+        self.fixture()
+        done = self.scan("lib/core.py\n")
+        self.assertEqual(done.returncode, 0)
+        payload = json.loads(done.stdout)
+        self.assertEqual(
+            payload["affected"],
+            [
+                {"path": "app/readme.py", "via": "lib/core.py", "depth": 1},
+                {"path": "lib/util.py", "via": "lib/core.py", "depth": 1},
+                {"path": "web/ui.ts", "via": "lib/core.py", "depth": 1},
+                {"path": "app/main.py", "via": "lib/util.py", "depth": 2},
+            ],
+        )
+        self.assertEqual(payload["counts"]["by_depth"], {"1": 3, "2": 1})
+        self.assertEqual(payload["findings"], [])
+        again = self.scan("lib/core.py\n", "changed-again.txt")
+        self.assertEqual(again.stdout, done.stdout)
+
+    def test_the_dirty_self_test_tree(self) -> None:
+        self.fixture(dirty=True)
+        done = self.scan("lib/core.py\nlib/missing.py\n")
+        self.assertEqual(done.returncode, 1)
+        found = {(f["code"], f["path"]) for f in json.loads(done.stdout)["findings"]}
+        self.assertIn(("changed_absent", "lib/missing.py"), found)
+        self.assertIn(("dangling_ref", "web/dangling.ts"), found)
+        self.assertIn(("unreadable_file", "app/bad.py"), found)
+
+    def test_absent_empty_and_rewritten_changed(self) -> None:
+        self.fixture()
+        self.assertEqual(self.scan("lib/missing.py\n").returncode, 1)
+        self.assertEqual(self.scan("\n# nothing\n").returncode, 1)
+        self.assertEqual(self.scan("# note\n./lib/core.py\nlib/core.py\n").returncode, 0)
+        self.assertEqual(self.scan("lib/../lib/core.py\n").returncode, 0)
+        self.assertEqual(self.scan(".\n").returncode, 1)
+
+    def test_usage_errors(self) -> None:
+        self.fixture()
+        listed = self.changed("lib/core.py\n")
+        self.assertEqual(
+            self.assert_same("--root", str(self.base / "nope"), "--changed", listed, stderr=True).returncode,
+            2,
+        )
+        self.assertEqual(
+            self.assert_same(
+                "--root", str(self.root), "--changed", str(self.base / "nope.txt"), stderr=True
+            ).returncode,
+            2,
+        )
+        bad = self.changed(b"\xff not utf-8\n", "bad-changed.txt")
+        self.assertEqual(self.assert_same("--root", str(self.root), "--changed", bad, stderr=True).returncode, 2)
+        self.assertEqual(
+            self.assert_same("--root", str(self.root), "--changed", str(self.root), stderr=True).returncode,
+            2,
+        )
+        self.assertEqual(self.assert_same().returncode, 2)
+        self.assertEqual(self.assert_same("--root", str(self.root)).returncode, 2)
+        self.assertEqual(self.assert_same("--root", str(self.root), "--changed", listed, "--bogus").returncode, 2)
+        self.assertEqual(self.assert_same("--root", str(self.root), "--changed", listed, "extra").returncode, 2)
+
+    def test_binary_unreadable_and_broken_link_files(self) -> None:
+        self.write("lib/core.py", "def f():\n    return 1\n")
+        self.write("bin/blob.py", b"\x00\x01\x02 import lib.core\n")
+        self.write("bin/truncated.py", b"a\xe2\x82")
+        self.write("bin/overlong.py", b"\xc0\xaf")
+        (self.root / "bin" / "broken.py").symlink_to("gone.py")
+        self.assertEqual(self.scan("lib/core.py\n").returncode, 1)
+
+    def test_linked_directories_are_not_entered(self) -> None:
+        self.write("lib/core.py", "def f():\n    return 1\n")
+        self.write("real/inner.py", "import lib.core\n")
+        (self.root / "linkdir").symlink_to("real", target_is_directory=True)
+        (self.root / "loop").symlink_to(".", target_is_directory=True)
+        (self.root / "linkfile.py").symlink_to("lib/core.py")
+        (self.root / "node_modules").symlink_to("real", target_is_directory=True)
+        done = self.scan("lib/core.py\n")
+        self.assertEqual(done.returncode, 0)
+        payload = json.loads(done.stdout)
+        self.assertEqual(payload["counts"]["files"], 3)
+        self.assertEqual(
+            payload["affected"],
+            [{"path": "real/inner.py", "via": "lib/core.py", "depth": 1}],
+        )
+
+    def test_dangling_references_of_every_kind(self) -> None:
+        self.write("lib/core.py", "def f():\n    return 1\n")
+        self.write("web/out.ts", 'import { x } from "../../outside.py";\n')
+        self.write("web/gone.ts", 'import { y } from "./gone.ts";\nimport { y } from "./gone.ts";\n')
+        self.write("app/rel.py", "from . import missing_sibling\nfrom ..lib import absent\n")
+        self.write("app/abs.py", "import lib.absent\nimport os\nfrom lib import also_gone\n")
+        self.write("app/text.py", "note = 'import lib.absent'\n")
+        self.assertEqual(self.scan("lib/core.py\n").returncode, 1)
+
+    def test_python_import_forms(self) -> None:
+        self.write("pkg/__init__.py", "")
+        self.write("pkg/mod.py", "VALUE = 1\n")
+        self.write("pkg/sub.py", "VALUE = 2\n")
+        self.write(
+            "pkg/other.py",
+            "from .mod import VALUE\nfrom pkg import sub\nimport pkg.mod as m, os\n",
+        )
+        self.write(
+            "app/main.py",
+            "import sys\n"
+            "from pkg import (\n    mod,\n    sub as s,\n)\n"
+            "def f():\n    import pkg.other\n"
+            "try:\n    import pkg.mod\nexcept ImportError:\n    pass\n"
+            "x = 1; import pkg.sub\n"
+            's = "from pkg import absent"\n'
+            "# import pkg.absent\n",
+        )
+        self.write("app/broken.py", "def broken(:\n    pass\n")
+        self.assertEqual(self.scan("pkg/mod.py\n").returncode, 0)
+
+    def test_skipped_directories_and_index_resolution(self) -> None:
+        self.write("lib/core.py", "def f():\n    return 1\n")
+        self.write("lib/index.py", "VALUE = 1\n")
+        self.write("node_modules/thing.js", 'require("../lib/core.py");\n')
+        self.write(".git/config", "see lib/core.py\n")
+        self.write("web/main.js", 'import { x } from "../lib";\n')
+        done = self.scan("lib/core.py\n")
+        self.assertEqual(done.returncode, 0)
+        payload = json.loads(done.stdout)
+        self.assertEqual(payload["counts"]["files"], 3)
+
+    def test_root_spellings(self) -> None:
+        self.fixture()
+        listed = self.changed("lib/core.py\n")
+        for root in ("root", "root/", "./root", str(self.root)):
+            with self.subTest(root=root):
+                self.assert_same("--root", root, "--changed", listed)
+
+    def test_malformed_import_files_yield_no_edges(self) -> None:
+        self.write("lib/core.py", "def f():\n    return 1\n")
+        self.write("app/trailing.py", "import lib.core,\n")
+        self.write("app/spaced.py", "import lib.core extra\nimport lib.core\n")
+        self.write("app/emptyfrom.py", "from lib import\n")
+        self.write("app/badprefix.py", "rr'lib.core'\nimport lib.core\n")
+        self.write("app/annotation.py", "x: int = 5\nimport lib.core\n")
+        self.write("app/inline.py", "if True: import lib.core\n")
+        self.write("app/combining.py", "import lib.cafe\u0301\n")
+        self.write("lib/caf\u00e9.py", "VALUE = 1\n")
+        done = self.scan("lib/core.py\n")
+        self.assertEqual(done.returncode, 0)
+        payload = json.loads(done.stdout)
+        affected = {item["path"] for item in payload["affected"]}
+        # Only the well-formed files reference lib/core.py: the malformed ones are
+        # rejected whole by ast, and the combining-mark import names another file.
+        self.assertEqual(affected, {"app/annotation.py", "app/inline.py"})
+
+    def test_the_repository_plugin_tree(self) -> None:
+        listed = self.changed("scripts/blast_radius_scan.py\n", "repo-changed.txt")
+        done = self.assert_same("--root", str(REPO_ROOT / "omp-plugin"), "--changed", listed)
+        # The real tree has dangling references, so both report them and exit 1.
+        self.assertEqual(done.returncode, 1)
+        # The expected file count is derived from the tree itself, through the script's
+        # own collector, so unrelated additions or removals under omp-plugin cannot
+        # break this test; what it asserts is that both scans count the same tree.
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("blast_radius_scan", SCRIPTS / "blast_radius_scan.py")
+        assert spec is not None and spec.loader is not None
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        expected_files = len(script._collect_files(REPO_ROOT / "omp-plugin"))
+        self.assertEqual(json.loads(done.stdout)["counts"]["files"], expected_files)
+
+
 if __name__ == "__main__":
     unittest.main()

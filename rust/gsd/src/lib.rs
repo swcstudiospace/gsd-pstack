@@ -5,6 +5,7 @@ pub mod ai_spec_check;
 mod argparse;
 pub mod args;
 pub mod bench_claim_check;
+pub mod blast_radius_scan;
 pub mod capture_queue;
 pub mod cli_agent_lint;
 pub mod codebase_inventory;
