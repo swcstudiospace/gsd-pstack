@@ -67,9 +67,9 @@ pub(crate) fn make_dirs(path: &Path) -> Result<(), (PathBuf, io::Error)> {
 }
 
 #[cfg(target_arch = "aarch64")]
-const NO_FOLLOW: i32 = 0o100_000;
+pub(crate) const NO_FOLLOW: i32 = 0o100_000;
 #[cfg(not(target_arch = "aarch64"))]
-const NO_FOLLOW: i32 = 0o400_000;
+pub(crate) const NO_FOLLOW: i32 = 0o400_000;
 
 /// `fsio.locked`: an exclusive `flock` on the file, for as long as what is returned is open. With an
 /// error comes the path that Python's would name.
