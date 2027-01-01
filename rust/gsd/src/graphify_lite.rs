@@ -792,10 +792,14 @@ fn decode_source(source: &[u8]) -> Option<Vec<char>> {
 
 /// Scans one string literal from `at` (which may carry a prefix) and returns where it ends.
 /// A line end inside a single-line string, or the end of the source inside any string, is an
-/// error, as the tokenizer reports it.
+/// error, as the tokenizer reports it. In an f-string the braces must balance too: `{{` and
+/// `}}` are literal text, a lone `}` or an unclosed `{` is an error, and a string inside a
+/// replacement field is scanned as a string of its own.
 fn scan_string(chars: &[char], mut at: usize) -> Option<usize> {
     let mut prefixed = 0;
+    let mut fstring = false;
     while at < chars.len() && prefixed < 2 && "rRbBfFuU".contains(chars[at]) {
+        fstring |= chars[at] == 'f' || chars[at] == 'F';
         prefixed += 1;
         at += 1;
     }
@@ -805,9 +809,46 @@ fn scan_string(chars: &[char], mut at: usize) -> Option<usize> {
     }
     let triple = chars.get(at + 1) == Some(&quote) && chars.get(at + 2) == Some(&quote);
     at += if triple { 3 } else { 1 };
+    // The depth of `{` replacement fields, for an f-string; always 0 for any other string.
+    let mut depth = 0usize;
     while at < chars.len() {
-        match chars[at] {
-            '\\' => at += 2,
+        let c = chars[at];
+        if depth > 0 {
+            // Inside a replacement field: braces nest, and a string is scanned whole.
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                '\n' if !triple => return None,
+                '#' if triple => {
+                    while at < chars.len() && chars[at] != '\n' {
+                        at += 1;
+                    }
+                    continue;
+                }
+                _ if string_starts(chars, at) => {
+                    at = scan_string(chars, at)?;
+                    continue;
+                }
+                _ => {}
+            }
+            at += 1;
+            continue;
+        }
+        match c {
+            // A backslash only ever hides a quote (or another backslash) from the scan: in an
+            // f-string it does not hide a brace, as the raw f-strings in the tree show.
+            '\\' => {
+                at += 1 + usize::from(
+                    matches!(chars.get(at + 1), Some(&next) if next == quote || next == '\\'),
+                );
+            }
+            '{' if fstring && chars.get(at + 1) == Some(&'{') => at += 2,
+            '{' if fstring => {
+                depth = 1;
+                at += 1;
+            }
+            '}' if fstring && chars.get(at + 1) == Some(&'}') => at += 2,
+            '}' if fstring => return None,
             c if c == quote && triple => {
                 if chars.get(at + 1) == Some(&quote) && chars.get(at + 2) == Some(&quote) {
                     return Some(at + 3);
@@ -820,6 +861,18 @@ fn scan_string(chars: &[char], mut at: usize) -> Option<usize> {
         }
     }
     None
+}
+
+/// Whether a string literal starts at `at`: up to two prefix letters and then a quote. A name
+/// that merely starts with a prefix letter is not one.
+fn string_starts(chars: &[char], at: usize) -> bool {
+    let mut at = at;
+    let mut prefixed = 0;
+    while at < chars.len() && prefixed < 2 && "rRbBfFuU".contains(chars[at]) {
+        prefixed += 1;
+        at += 1;
+    }
+    matches!(chars.get(at), Some('\'' | '"'))
 }
 
 /// The tokens of the source, or nothing where the tokenizer itself fails: an unterminated
@@ -873,11 +926,11 @@ fn tokenise(chars: &[char]) -> Option<Vec<Tok>> {
                 at += 1;
             }
             '\'' | '"' | 'r' | 'R' | 'b' | 'B' | 'f' | 'F' | 'u' | 'U' => {
-                if let Some(end) = scan_string(chars, at) {
+                if string_starts(chars, at) {
+                    // A string is here, so a scan that fails is the tokenizer's error, never
+                    // a name that happens to start with a prefix letter.
+                    at = scan_string(chars, at)?;
                     tokens.push(Tok::Atom);
-                    at = end;
-                } else if c == '\'' || c == '"' {
-                    return None;
                 } else {
                     // A name that merely starts with a prefix letter.
                     let start = at;
