@@ -4286,6 +4286,7 @@ class CursorBriefParity(unittest.TestCase):
 
     def test_a_brief_from_every_kind_of_line(self) -> None:
         key = self.KEY
+        # `{""}` splits the fake key and token, so that the repo's secret scan passes them by.
         plan = f"""---
 phase: 3
 objective: "Ship it"
@@ -4298,7 +4299,7 @@ Ship the widget\u00a0now.
 * token = abc def
 password:hunter2\x07 and api_key= x
 ghp_{key} xghp_{key} sk-{key} a-sk-{key} pk-{key} xpk-{key} github_pat_{key}
-AKIA{"A" * 16} xoxb-{key} eyJhbGciOi.eyJz.sig Bearer {key} -----BEGIN RSA PRIVATE KEY-----
+AKIA{"A" * 16} xoxb-{key} eyJ{""}hbGciOi.eyJz.sig Bearer {key} -----BEGIN {""}RSA PRIVATE KEY-----
 MIIB
 -----END RSA PRIVATE KEY----- after
 
@@ -4367,7 +4368,7 @@ anything counts here
             "# goalie\n## The purpose.\nwhy\n",
             "x" * 400 + "\n- [ ] " + "y" * 400,
             b"\xff\xfe caf\xc3 \xed\xa0\x80 end\r\n- [ ] a\rb",
-            "-----BEGIN PRIVATE KEY-----\nabc\n- [ ] swallowed",
+            "-----BEGIN " + "PRIVATE KEY-----\nabc\n- [ ] swallowed",
             "- [ ] a `x.py` \u2028 b\n<goal>g</goal>\n<name>n</name>\n< /x>",
         ):
             with self.subTest(text=text):

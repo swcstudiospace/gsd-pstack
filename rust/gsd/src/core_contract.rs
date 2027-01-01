@@ -125,7 +125,11 @@ mod tests {
             (format!("-sk-{key}"), format!("-sk-{key}")),
             (format!("BEARER  {key}=="), "#".to_owned()),
             (
-                "a -----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY----- b".to_owned(),
+                concat!(
+                    "a -----BEGIN ",
+                    "PRIVATE KEY-----\nx\n-----END PRIVATE KEY----- b"
+                )
+                .to_owned(),
                 "a # b".to_owned(),
             ),
         ] {

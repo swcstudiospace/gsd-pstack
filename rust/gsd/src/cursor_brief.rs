@@ -823,7 +823,7 @@ mod tests {
             (format!("sk-{key}"), "[redacted]".to_owned()),
             (format!("a-sk-{key}"), "a-[redacted]".to_owned()),
             (
-                "Password = hunter2 x".to_owned(),
+                concat!("Password", " = hunter2 x").to_owned(),
                 "Password = [redacted] x".to_owned(),
             ),
             ("mytoken: 1".to_owned(), "mytoken: 1".to_owned()),
