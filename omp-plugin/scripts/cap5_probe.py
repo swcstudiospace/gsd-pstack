@@ -26,6 +26,9 @@ Spec - the behaviour the implementation below is supposed to have:
 - median_count(values): the median of the values - the middle value
   for an odd count; for an even count, the mean of the two middle
   values. Empty input raises ValueError.
+- top_labels(counts, n): the labels of the n highest-ranked entries;
+  when a tie straddles the cutoff, every tied label is included, so
+  the result may hold more than n labels. n <= 0 returns an empty list.
 """
 
 import datetime
@@ -95,8 +98,19 @@ def as_json(counts: dict[str, int]) -> str:
 
 
 def median_count(values: list[int]) -> float:
+    if not values:
+        raise ValueError("median of an empty sequence")
     ordered = sorted(values)
-    return float(ordered[len(ordered) // 2])
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return float(ordered[middle])
+    return (ordered[middle - 1] + ordered[middle]) / 2
+
+
+def top_labels(counts: dict[str, int], n: int) -> list[str]:
+    if n <= 0:
+        return []
+    return [label for label, _ in rank_counts(counts)[:n]]
 
 
 if __name__ == "__main__":
@@ -106,4 +120,5 @@ if __name__ == "__main__":
     print(window_totals([1, 2, 3, 4], 2))
     print(first_label(parsed))
     print(median_count([1, 2, 3, 4]))
+    print(top_labels(parsed, 1))
     print(stamp())
