@@ -4790,6 +4790,21 @@ class PotetoExplainParity(unittest.TestCase):
         self.assertEqual([h["run_id"] for h in holders], ["run-1", "run-3"])
         self.assert_same("watch-prs and land them")
 
+    def link(self, name: str, to: str) -> None:
+        for case in self.cases.values():
+            path = case / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(to)
+
+    def test_lock_holders_behind_a_symlinked_gsd(self) -> None:
+        self.roadmap(" ")
+        record = {"run_id": "run-x", "tool": "ci-ship", "status": "running", "transitions": []}
+        self.put("elsewhere/ci-ship/runs/run-x.json", json.dumps(record))
+        self.link(".gsd", "elsewhere")
+        code, out = self.assert_same("ci-ship land this pull request")
+        self.assertEqual(code, 0)
+        self.assertEqual([h["run_id"] for h in out["selection"]["lock_holders"]], ["run-x"])
+
     def test_lifecycle_states(self) -> None:
         self.roadmap(" ", " ")
         self.assert_same("do phase things")
