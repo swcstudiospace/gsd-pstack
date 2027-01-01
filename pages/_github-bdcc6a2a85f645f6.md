@@ -1,39 +1,39 @@
-<!-- openwiki:v1 {"module":".github","sourcesHash":"1fa7e8ae3bfb459fdb6df835c938f96e4dae10e3bb81bfb2ade341528e27a7c1","sourceSha":"b9d4113dc7cd1addc693afd721e9afb50a3a80b8","sources":[".github/dependabot.yml",".github/workflows/bazel.yml",".github/workflows/ci.yml",".github/workflows/kernel.yml",".github/workflows/muse-review.yml",".github/workflows/openwiki.yml",".github/workflows/submodule-bump.yml"]} -->
+<!-- openwiki:v1 {"module":".github","sourcesHash":"c02ab4ae57ddd18bb9662c2b5af68948533859544e588e8e1f433a3e26161986","sourceSha":"213a9dad1cdd5b2bc933f87e0832c94495a2c232","sources":[".github/dependabot.yml",".github/workflows/bazel.yml",".github/workflows/ci.yml",".github/workflows/kernel.yml",".github/workflows/muse-review.yml",".github/workflows/openwiki.yml",".github/workflows/submodule-bump.yml"]} -->
 # .github
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This directory configures automated dependency updates and the GitHub Actions workflows that build, test, review, publish, and maintain the repository.
+This part of the codebase configures GitHub-hosted dependency updates and continuous integration, review, wiki generation, and submodule maintenance.
 
 ## Interface
 
-`.github/dependabot.yml` defines weekly updates for `github-actions` at `/`, `pip` at `/`, `npm` at `/.github/ci-tools`, and `cargo` at `/rust`.
+No code exports are defined; GitHub Actions invokes the workflows by event.
 
-`.github/workflows/bazel.yml` exposes workflow `Bazel` with job `bazel`, triggered by `pull_request`, `push` to `main`, and `workflow_dispatch`. `.github/workflows/ci.yml` exposes workflow `CI` with jobs `foundation` and `floor-py311` on the same triggers. `.github/workflows/kernel.yml` exposes workflow `Kernel` with jobs `changes`, `rust`, `proofs`, `kernel-parity`, and `kernel-gate`, triggered by `pull_request` and `push` to `main`. `.github/workflows/muse-review.yml` exposes workflow `Muse Review` with job `muse-review`, triggered by `pull_request_target` for `opened`, `synchronize`, and `reopened`, plus `workflow_dispatch` requiring `pr_number`. `.github/workflows/openwiki.yml` exposes workflow `OpenWiki` with jobs `build` and `publish`, triggered by `push` to `main` and `workflow_dispatch` with optional `max_pages` defaulting to `"30"`. `.github/workflows/submodule-bump.yml` exposes workflow `Submodule bump` with job `bump`, triggered by cron `0 6 * * 1` and `workflow_dispatch`.
-
-GitHub invokes these workflows; no in-repository code calls them directly in the given source.
+- `.github/dependabot.yml` declares `version: 2` and weekly updates for `github-actions` at `/`, `pip` at `/`, `npm` at `/.github/ci-tools`, and `cargo` at `/rust`.
+- `.github/workflows/bazel.yml` (`Bazel`) runs on pull requests, pushes to `main`, and manual dispatch, with one `bazel` job.
+- `.github/workflows/ci.yml` (`CI`) runs on the same triggers, with `foundation` and `floor-py311` jobs.
+- `.github/workflows/kernel.yml` (`Kernel`) runs on pull requests and pushes to `main`, with `changes`, `rust`, `proofs`, `kernel-parity`, and `kernel-gate` jobs.
+- `.github/workflows/muse-review.yml` (`Muse Review`) runs on `pull_request_target` for `opened`, `synchronize`, and `reopened`, plus manual dispatch requiring `pr_number`, with one `muse-review` job.
+- `.github/workflows/openwiki.yml` (`OpenWiki`) runs on pushes to `main` and manual dispatch with `max_pages` defaulting to `"30"`, with `build` and `publish` jobs.
+- `.github/workflows/submodule-bump.yml` (`Submodule bump`) runs weekly at `0 6 * * 1` and on manual dispatch, with one `bump` job.
 
 ## Contracts
 
-Most workflows set top-level `permissions: contents: read`. `.github/workflows/muse-review.yml` also grants top-level `checks: read` and `pull-requests: read`, while its job grants `contents: write`, `checks: write`, and `pull-requests: write`. `.github/workflows/openwiki.yml` keeps `build` at `contents: read` and grants only `publish` `contents: write`. `.github/workflows/submodule-bump.yml` mints an App token limited to `permission-contents: write` and `permission-pull-requests: write`.
-
-`.github/workflows/bazel.yml` fails if `bazel mod deps --lockfile_mode=update` leaves `MODULE.bazel.lock` dirty, then runs `bazel build //... --config=ci` and `bazel test //... --config=ci`. Its job is skipped for pull requests from other repositories.
-
-`.github/workflows/ci.yml` fails on missing or empty `.planning/ROADMAP.md`, `.planning/STATE.md`, or `README.md`, on a first line not starting with `#`, on missing `.gitmodules`, on mismatched submodule path or branch values, on shell syntax errors, and when no installer script exists. It enforces per-module coverage floors listed inline and an overall floor read from configuration. `floor-py311` runs the unit tests on Python `3.11`; `foundation` uses Python `3.12`.
-
-`.github/workflows/kernel.yml` sets `kernel=true` when the base SHA is not an ancestor of `HEAD` or when `rattle`, `rust`, `omp-plugin`, `tests`, `requirements.txt`, or `.github/workflows/kernel.yml` differ. `kernel-gate` passes only when every needed job result is `success`, or `skipped` with `kernel=false`; any other combination exits `1`.
-
-`.github/workflows/muse-review.yml` exits `1` when PR coordinates remain empty, when `gh pr view` cannot resolve them, when `isCrossRepository` is not `"false"`, or when a dispatched `head_sha` or `head_ref` does not match the PR head. It verifies the reviewer checkout is not a symlink, its `HEAD` equals `REVIEWER_REF`, and its worktree is clean. It aborts when a downloaded Muse or Omp artifact hash does not match its pinned value, and when Qwen credential JSON lacks object-valued `settings` and `credentials`.
-
-`.github/workflows/openwiki.yml` runs `build` only on `refs/heads/main`, exits `1` without `MUSE_AUTH_JSON` or on Muse preflight failure, and sets `publishable=true` only for generator exit codes `0` or `1`. `publish` runs only when that output is `"true"`.
+- Top-level permissions are read-only: `contents: read` in all shown workflows, plus `checks: read` and `pull-requests: read` in `.github/workflows/muse-review.yml`. Writes appear only at job level in `muse-review` (`contents`, `checks`, `pull-requests`), in `publish` in `.github/workflows/openwiki.yml` (`contents`), and via the minted app token in `.github/workflows/submodule-bump.yml`.
+- In `.github/workflows/bazel.yml`, the `bazel` job is skipped for fork pull requests, runs `bazel mod deps --lockfile_mode=update`, and exits `1` if `git status --porcelain -- MODULE.bazel.lock` is non-empty; it then runs `bazel build //... --config=ci` and `bazel test //... --config=ci`, and always uploads `MODULE.bazel.lock` with `if-no-files-found: ignore`.
+- In `.github/workflows/ci.yml`, `foundation` installs Python dependencies with `--require-hashes`, runs `ruff check`, `ruff format --check`, and `mypy`, exits `1` for missing, empty, or title-less `.planning/ROADMAP.md`, `.planning/STATE.md`, or `README.md`, and exits non-zero unless `.gitmodules` maps `gsd-core` to `next` and `plugins` and `superpowers` to `main`. Unit tests run under coverage with per-module `--fail-under` floors listed in the step (for example `core_app/app.py 80`, `omp-plugin/scripts/pr_merge.py 92`); `floor-py311` repeats test discovery on Python 3.11.
+- In `.github/workflows/kernel.yml`, `changes` outputs `kernel=true` when the base SHA is not an ancestor of `HEAD` or when `git diff` over `rattle`, `rust`, `omp-plugin`, `tests`, `requirements.txt`, and itself returns `1`, `kernel=false` on `0`, and exits with any other status. `kernel-gate` always runs and accepts only result/kernel pairs matching `success:*` or `skipped:false`.
+- In `.github/workflows/muse-review.yml`, the resolve step exits `1` when PR coordinates remain empty, when `isCrossRepository` is not `"false"`, or when a dispatched `head_sha` or `head_ref` differs from the API values. The reviewer checkout must equal `REVIEWER_REF`, not be a symlink, and have an empty `git status`; the Muse and Qwen install steps exit `1` when downloaded artifacts do not match their pinned SHA-256 or integrity values.
+- In `.github/workflows/openwiki.yml`, `build` runs only when `github.ref == 'refs/heads/main'`, exits `1` without `MUSE_AUTH_JSON` or on a failed `muse usage` preflight, and sets `publishable=true` only for generator exit statuses `0` or `1`. `publish` runs only when that output is `"true"` and performs no checkout.
+- `.github/workflows/submodule-bump.yml` exits `0` without opening a PR when `git diff --quiet` succeeds after updating `gsd-core` and `plugins`.
 
 ## Connections
 
-These files depend on GitHub variables `vars.CI_RUNNER`, `vars.CI_REVIEW_RUNNER`, and `vars.ULTRATHINK_OPENROUTER_MODEL`; secrets including `MUSE_OAUTH_TOKEN`, `MUSE_AUTH_JSON`, `MUSE_BOT_APP_ID`, and `MUSE_BOT_PRIVATE_KEY`; pinned external actions; `swcstudiospace/ultrathink` at pinned refs in `.github/workflows/muse-review.yml` and `.github/workflows/openwiki.yml`; scripts under `omp-plugin/scripts/`; packages `core_app`, `tests/`, `rust/`, and `rattle/`; and files `requirements.txt`, `requirements-ci.txt`, `.github/ci-tools/package.json`, and `.github/ci-tools/package-lock.json`.
+The workflows depend on pinned `actions/*`, `bazel-contrib/setup-bazel`, `oven-sh/setup-bun`, and `actions/create-github-app-token` revisions; on runner variables `vars.CI_RUNNER` and `vars.CI_REVIEW_RUNNER`; on Python 3.11/3.12, Node 22, Bun 1.4.0, Cargo, and Bazelisk 1.31.0; on repository paths including `requirements.txt`, `requirements-ci.txt`, `tests`, `rust`, `rattle`, `omp-plugin/scripts`, `core_app`, and `.github/ci-tools/package.json` with its lockfile; and on the external repositories `swcstudiospace/ultrathink` and the Muse lookaside download endpoint referenced in the install steps. Named secrets include `MUSE_OAUTH_TOKEN`, `MUSE_AUTH_JSON`, `QWEN_AUTH_JSON`, `MUSE_BOT_APP_ID`, `MUSE_BOT_PRIVATE_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `SUBSTRATE_URL`, `SUBSTRATE_TOKEN`, and `MUSE_PANEL_SECRET`.
 
 ## Review notes
 
-Check any change to triggers, `concurrency` groups, `cancel-in-progress`, and timeouts against every job that must report a result. Check permission changes per job, especially write grants in `.github/workflows/muse-review.yml`, `.github/workflows/openwiki.yml`, and the App token in `.github/workflows/submodule-bump.yml`. Verify pinned action SHAs, `REVIEWER_REF`, `MUSE_SHA256`, Bazelisk, Qwen, and Omp hashes are updated together with their versions. Recheck path lists in `.github/workflows/kernel.yml`, coverage floors in `.github/workflows/ci.yml`, submodule assertions, and artifact names and paths passed between jobs.
+Check any change to triggers, `permissions`, job `if` conditions, or concurrency groups, especially the `pull_request_target` entry and job-level write grants in `.github/workflows/muse-review.yml` and the split between `build` and `publish` in `.github/workflows/openwiki.yml`. Verify that pinned action SHAs, `REVIEWER_REF`, `MUSE_VERSION`/`MUSE_SHA256`, `BAZELISK_SHA256`, `QWEN_INTEGRITY`, and `OMP_SHA256` are updated together wherever duplicated. When editing `.github/workflows/kernel.yml`, recheck the diff path list against the `kernel-gate` acceptance pattern; when editing `.github/workflows/ci.yml`, recheck submodule branch expectations and each coverage floor value.
 
 <!-- openwiki:generated -->
 

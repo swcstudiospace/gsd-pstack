@@ -1,6 +1,6 @@
 # Codebase wiki
 
-- [.github](pages/_github-bdcc6a2a85f645f6.md): This directory configures automated dependency updates and the GitHub Actions workflows that build, test, review, publish, and maintain the repository.
+- [.github](pages/_github-bdcc6a2a85f645f6.md): This part of the codebase configures GitHub-hosted dependency updates and continuous integration, review, wiki generation, and submodule maintenance.
 - [bazel](pages/bazel-aa0e09c406dd0db1.md): This part of the codebase provides a minimal shell smoke test that reports when it has executed.
 - [core_app (1/2)](pages/core_app__1--2_-65d17b6a03984d46.md): This part of the codebase implements the Core Tornado service, its subcommand dispatch, checkpoint capture/rollback, and substrate adapters.
 - [core_app (2/2)](pages/core_app__2--2_-71fa48e8650f94bc.md): This part of the codebase provides Core's HTTP server lifecycle, shared handler behaviour, readiness and metrics endpoints, static UI serving, live event str...
