@@ -390,10 +390,25 @@ jobs:
           # no leg's key to the children it starts (ultrathink
           # src/ship/run.ts), so agent reviewers reading the diff hold only
           # their own. MUSE_SECURITY_AI_HIERARCHY stays unset: the pin does not
-          # honor it. Model ids default to the pinned driver's own.
+          # honor it. Model ids default to the pinned driver's own, except
+          # the three pins below (owner ruling, 2027-01-01).
           # QWEN_AUTH_JSON is consumed by its own install step above.
           ULTRATHINK_REVIEW_HIERARCHY: "on"
-          ULTRATHINK_OPENROUTER_MODEL: ${{ vars.ULTRATHINK_OPENROUTER_MODEL || 'meta/muse-ember-1.1:free' }}
+          # The Claude API leg is this repo's scoring reviewer: Haiku,
+          # credentialed by the ANTHROPIC_API_KEY org secret (owner ruling,
+          # 2027-01-01). The pin names the model the leg resolves first
+          # (ULTRATHINK_CLAUDE_REVIEW_MODEL), ahead of the driver default.
+          ULTRATHINK_CLAUDE_REVIEW_MODEL: ${{ vars.ULTRATHINK_CLAUDE_REVIEW_MODEL || 'claude-haiku-5-5' }}
+          # OpenRouter is the last-resort fallback leg only. The free muse
+          # slug (meta/muse-ember-1.1:free) was withdrawn by the provider on
+          # 2027-01-01 (404 - the paid version only; paid OpenRouter is
+          # Jev-only and not authorised), so the fallback is the
+          # verified-free z-ai/glm-5.3:free (live catalogue $0/$0; also the
+          # driver's own Tier-2 default). ULTRATHINK_REVIEW_MODEL is the
+          # variable the hierarchy leg reads first; ULTRATHINK_OPENROUTER_MODEL
+          # feeds the escalation tiers - both carry the same slug.
+          ULTRATHINK_REVIEW_MODEL: ${{ vars.ULTRATHINK_REVIEW_MODEL || 'z-ai/glm-5.3:free' }}
+          ULTRATHINK_OPENROUTER_MODEL: ${{ vars.ULTRATHINK_OPENROUTER_MODEL || 'z-ai/glm-5.3:free' }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
