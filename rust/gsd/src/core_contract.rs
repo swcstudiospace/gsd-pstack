@@ -57,6 +57,23 @@ static BEARER: LazyLock<Secret> = LazyLock::new(|| Secret {
     behind: |c| c.is_ascii_alphanumeric() || c == '_',
 });
 
+/// Whether any pattern of `SECRET_PATTERNS` matches.
+pub(crate) fn has_secret(text: &str) -> bool {
+    SECRETS.iter().chain([&*BEARER]).any(|secret| {
+        let mut found = false;
+        substitute(
+            text,
+            &secret.pattern,
+            |before, _| before.is_some_and(secret.behind),
+            |_| {
+                found = true;
+                String::new()
+            },
+        );
+        found
+    })
+}
+
 /// `private_key`, which `cursor-brief` also applies across lines.
 pub(crate) fn private_key() -> &'static Regex {
     &SECRETS[5].pattern

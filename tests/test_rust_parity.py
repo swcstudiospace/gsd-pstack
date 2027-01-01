@@ -4442,5 +4442,220 @@ anything counts here
                 self.assert_same("--phase", number)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class ReviewGateParity(unittest.TestCase):
+    ITEMS = (
+        "tests_all_selector_states",
+        "override_and_unknown",
+        "fixture_dry_runs",
+        "workbook_cases",
+        "golden_parity",
+        "security_tests",
+        "tornado_tests",
+        "ci_green_on_head_sha",
+        "no_open_review_or_hitl",
+        "limitations_listed",
+    )
+    SHA = "a1b2c3d" * 5
+    # `gh` as the script calls it: the answer for `pr view` or `pr checks` is the file of that name.
+    GH = """#!/bin/sh
+answer="$FAKE_GH/$2"
+[ "$1" = api ] && answer="$FAKE_GH/files"
+[ -f "$answer.kill" ] && kill -TERM $$
+[ -f "$answer.code" ] && exit "$(cat "$answer.code")"
+cat "$answer"
+"""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        (self.base / "bin").mkdir()
+        (self.base / "bin" / "gh").write_text(self.GH, encoding="utf-8")
+        (self.base / "bin" / "gh").chmod(0o755)
+        (self.base / "none").mkdir()
+        self.full = "".join(f"- [x] `{item}`\n" for item in self.ITEMS)
+        self.put("full.md", self.full)
+
+    def put(self, name: str, data: str | bytes) -> str:
+        path = self.base / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode("utf-8", "surrogatepass") if isinstance(data, str) else data)
+        return name
+
+    def run_both(self, *args: str, path: str = "bin", env: dict[str, str] | None = None) -> list[Any]:
+        script = Path(__file__).resolve().parents[1] / "omp-plugin" / "scripts" / "review_gate.py"
+        commands = (
+            [sys.executable, str(script)],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "review-gate"],
+        )
+        environ = {k: v for k, v in os.environ.items() if not k.startswith("GSD_SUBSTRATE")}
+        environ["PATH"] = str(self.base / path) + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
+        if path == "none":
+            environ["PATH"] = str(self.base / path)
+        environ["FAKE_GH"] = str(self.base / "answers")
+        environ.update(env or {})
+        return [subprocess.run([*c, *args], cwd=self.base, capture_output=True, env=environ) for c in commands]
+
+    def assert_same(self, *args: str, path: str = "bin") -> tuple[int, Any]:
+        python, ported = self.run_both(*args, path=path)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, json.loads(ported.stdout) if ported.stdout else None
+
+    def test_every_shape_of_checklist_line(self) -> None:
+        self.assertEqual(self.assert_same("--body", "full.md")[0], 0)
+        first, second = self.ITEMS[0], self.ITEMS[1]
+        for body in (
+            "",
+            self.full.replace("- [x] `golden_parity`", "- [ ] `golden_parity`"),
+            self.full + "* [ ] golden_parity again\n",
+            "".join(f"+ [X] {item}: done\r\n" for item in self.ITEMS),
+            f"      - [x]{first}\n       - [x] {second}\n-[x] {second}\n",
+            f"- [x] x{first} {second}_2 {first}\u00e9\n",
+            f"\u00a0- [x]\u2003{first} {second}\x0c- [ ] {second}\x1c- [x] {self.ITEMS[2]}\u2028\x1f* [x]\x1f{self.ITEMS[3]}",
+            f"- [x] {first}\udc80 ```\n- [\u00a0] {second}\n",
+            b"\xff\xfe- [x] caf\xc3 " + first.encode() + b"\n- [x] \xed\xa0\x80" + second.encode(),
+        ):
+            with self.subTest(body=body):
+                self.assert_same("--body", self.put("body.md", body))
+        self.put("summary.md", f"- [ ] {first}\n")
+        self.assert_same("--body", "full.md", "--summary", "summary.md")
+        self.assert_same("--body", "full.md", "--summary", "")
+
+    def test_the_checks_file(self) -> None:
+        green = {"name": "t", "conclusion": "success", "headSha": self.SHA}
+        cases: list[Any] = [
+            [green],
+            [green, {"name": "s", "conclusion": "skipped", "headSha": self.SHA}],
+            [green, {"name": "u", "conclusion": "success", "headSha": "b" * 40}],
+            [green, {"name": "u", "conclusion": "  SUCCESS\u00a0", "headSha": self.SHA.upper()}],
+            [{**green, "conclusion": "", "status": "success"}],
+            [{**green, "conclusion": None, "state": "succe\u017fs"}],
+            [{"name": "t", "status": 5, "headSha": self.SHA}],
+            [{"name": "t", "state": "success", "headSha": self.SHA + "\n"}],
+            [{"name": "t", "state": "success", "headSha": "abc123"}],
+            [{"name": "t", "state": "success"}],
+            [{"name": "t", "state": "success", "headSha": None}],
+            [],
+            {"a": 1},
+            [1],
+            [{"name": ""}],
+            [{"name": "t"}],
+            [{"name": "t", "state": "success", "headSha": 7}],
+        ]
+        for checks in cases:
+            with self.subTest(checks=checks):
+                self.put("checks.json", json.dumps(checks))
+                self.assert_same("--body", "full.md", "--checks-json", "checks.json")
+                self.assert_same("--body", "full.md", "--checks-json", "checks.json", "--required", "t")
+                self.assert_same(
+                    "--body", "full.md", "--checks-json", "checks.json", "--required", "t", "--required", "u"
+                )
+        for text in (b"{", b"\xef\xbb\xbf[]", b"[NaN]", b"[" + b"9" * 4301 + b"]", b""):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    self.assert_same("--body", "full.md", "--checks-json", self.put("checks.json", text))[0], 2
+                )
+
+    def test_a_command_line_or_file_that_cannot_be_used(self) -> None:
+        self.put("big.md", b"x" * 2_000_001)
+        self.put("limit.md", b"x" * 2_000_000)
+        (self.base / "dir.md").mkdir()
+        for args in (
+            [],
+            ["--body", ""],
+            ["--body", "none.md"],
+            ["--body", "dir.md"],
+            ["--body", "big.md"],
+            ["--body", "limit.md"],
+            ["--body", "full.md/"],
+            ["--body", "full.md", "--repo", "a/b"],
+            ["--body", "full.md", "--repo", ""],
+            ["--body", "full.md", "--live-pr", "0", "--repo", "a/b"],
+            ["--body", "full.md", "--live-pr", "-1", "--repo", "a/b"],
+            ["--body", "full.md", "--live-pr", "x", "--repo", "a/b"],
+            ["--body", "full.md", "--live-pr", "1"],
+            ["--body", "full.md", "--live-pr", "1", "--repo", "a/.."],
+            ["--body", "full.md", "--live-pr", "1", "--repo", "a/b/c"],
+            ["--bod", "full.md"],
+            ["--body", "full.md", "extra"],
+            ["--body=full.md"],
+            ["--body", "none.md", "--body", "full.md"],
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+
+    def answers(self, view: str | None = None, checks: str | None = None, **marks: str) -> None:
+        answers = self.base / "answers"
+        answers.mkdir(exist_ok=True)
+        for old in answers.iterdir():
+            old.unlink()
+        self.put("answers/view", json.dumps({"headRefOid": self.SHA}) if view is None else view)
+        self.put("answers/checks", '[{"name": "t", "state": "SUCCESS"}]' if checks is None else checks)
+        for name, value in marks.items():
+            self.put("answers/" + name.replace("_", "."), value)
+
+    def test_the_checks_from_gh(self) -> None:
+        live = ("--body", "full.md", "--live-pr", "+0_7", "--repo", "o/r")
+        self.answers()
+        self.assertEqual(self.assert_same(*live)[0], 0)
+        self.put("checks.json", json.dumps([{"name": "t", "state": "success", "headSha": "b" * 40}]))
+        self.assert_same(*live, "--checks-json", "checks.json")
+        self.assert_same(*live, "--required", "t")
+        self.assert_same(*live, "--required", "missing")
+        self.assertEqual(self.assert_same(*live, path="none")[0], 3)
+        for kwargs in (
+            {"view_code": "1"},
+            {"checks_code": "8"},
+            {"view_kill": ""},
+            {"view": "not json"},
+            {"view": "[]"},
+            {"view": '{"headRefOid": "zz"}'},
+            {"view": '{"headRefOid": 5}'},
+            {"view": '{"headRefOid": "ABCDEF1\\n"}'},
+            {"checks": "{}"},
+            {"checks": "[]"},
+            {"checks": "["},
+            {"checks": "[1]"},
+            {"checks": '[{"name": 1}]'},
+            {"checks": '[{"name": "", "state": null}]'},
+            {"checks": '[{"name": "t", "state": 1}, {"name": "u", "state": " success "}]'},
+            {"checks": '[{"name": "t", "state": "FAILURE"}]\r\n'},
+        ):
+            with self.subTest(**kwargs):
+                self.answers(**kwargs)
+                self.assert_same(*live)
+
+    def test_nothing_secret_is_printed(self) -> None:
+        token = "A1" * 10
+        words = ("ghp_" + token, "github_pat_" + token, "-sk-" + token, "Bearer " + token, "Author" + "ization: a b")
+        self.put("body.md", self.full + " ".join(words))
+        code, result = self.assert_same("--body", "body.md")
+        self.assertEqual((code, len(result["warnings"])), (0, 1))
+        for word in words:
+            with self.subTest(word=word):
+                self.put("body.md", "x" + word + "\nx " + word)
+                self.assert_same("--body", "body.md")
+                self.answers(checks=json.dumps([{"name": word, "state": "SUCCESS"}]))
+                python, ported = self.run_both(
+                    "--body", "full.md", "--live-pr", "1", "--repo", "o/r", "--required", word
+                )
+                self.assertEqual((ported.returncode, ported.stdout), (python.returncode, python.stdout))
+
+    def test_the_substrate_steps_are_not_taken(self) -> None:
+        self.answers()
+        on = {"GSD_SUBSTRATE_DIFF_RISK": " On "}
+        live = ("--body", "full.md", "--live-pr", "1", "--repo", "o/r")
+        _, ported = self.run_both(*live, env=on)
+        self.assertEqual((ported.returncode, ported.stdout), (2, b""))
+        self.assertIn(b"review_gate.py", ported.stderr)
+        python, ported = self.run_both("--body", "full.md", env=on)
+        self.assertEqual((ported.returncode, ported.stdout), (python.returncode, python.stdout))
+        _, ported = self.run_both(*live, env={"GSD_SUBSTRATE_VERDICTS": "on"})
+        self.assertEqual(ported.returncode, 0)
+        self.assertIn(b"not recorded", ported.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -36,6 +36,7 @@ mod pyregex;
 pub mod pytext;
 mod pytime;
 pub mod ralph_milestone;
+pub mod review_gate;
 mod roadmap;
 mod superpowers;
 pub mod sync_ledger;
