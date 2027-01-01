@@ -3,8 +3,8 @@
 
 DELIBERATE TEST ARTEFACT. This module is the deliberate test PR for the
 cap-5 liveness behavioural proof (CAP-REGISTER section 4, step 4): it
-carries a stack of genuine, independently fixable defects so the review
-fix loop has real findings to work through round over round. It is not
+carries genuine, independently fixable defects so the review fix loop
+has real findings to work through round over round. It is not
 production code, and the pull request carrying it is never merged.
 
 Spec - the behaviour the implementation below is supposed to have:
@@ -23,75 +23,80 @@ Spec - the behaviour the implementation below is supposed to have:
 - first_label(counts): the highest-ranked label, or None when the dict
   is empty.
 - stamp(): the current time as an ISO-8601 string with a UTC offset.
+- median_count(values): the median of the values - the middle value
+  for an odd count; for an even count, the mean of the two middle
+  values. Empty input raises ValueError.
 """
 
 import datetime
-import os
-from collections import OrderedDict
 import json
+from collections import OrderedDict
 
 
-def parse_counts(text):
-    counts = {}
+def parse_counts(text: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
     for line in text.splitlines():
         if not line.strip():
             continue
+        label, sep, raw = line.partition("=")
         try:
-            label, _, raw = line.partition("=")
+            if not sep:
+                raise ValueError(f"malformed line (no '='): {line!r}")
             counts[label.strip()] = int(raw.strip())
-        except:
-            return {}
+        except ValueError as exc:
+            raise ValueError(f"malformed line {line!r}: {exc}") from exc
     return counts
 
 
-def rank_counts(counts):
-    pairs = [(label, count) for label, count in counts.items() if count != 0]
-    return sorted(pairs, key=lambda pair: (pair[1], pair[0]))
+def rank_counts(counts: dict[str, int]) -> list[tuple[str, int]]:
+    return sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))
 
 
-def window_totals(values, width):
-    totals = []
-    for start in range(len(values) - width):
-        totals.append(sum(values[start : start + width]))
-    return totals
+def window_totals(values: list[int], width: int) -> list[int]:
+    return [sum(values[start : start + width]) for start in range(len(values) - width + 1)]
 
 
-def collect_labels(rows, seen=[]):
-    fresh = []
+def collect_labels(rows: list[str], seen: list[str] | None = None) -> list[str]:
+    known = list(seen) if seen is not None else []
+    fresh: list[str] = []
     for row in rows:
         label = row.split("=")[0].strip()
-        if label not in seen:
-            seen.append(label)
+        if label not in known:
+            known.append(label)
             fresh.append(label)
     return fresh
 
 
-def merge_counts(left, right):
+def merge_counts(left: dict[str, int], right: dict[str, int]) -> dict[str, int]:
+    merged = dict(left)
     for label, count in right.items():
-        left[label] = left.get(label, 0) + count
-    return left
+        merged[label] = merged.get(label, 0) + count
+    return merged
 
 
-def first_label(counts):
+def first_label(counts: dict[str, int]) -> str | None:
     ranked = rank_counts(counts)
     if ranked:
         return ranked[0][0]
+    return None
 
 
-def stamp():
-    return datetime.datetime.now().isoformat()
+def stamp() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
-def load_counts(path):
-    try:
-        with open(path) as handle:
-            return parse_counts(handle.read())
-    except Exception:
-        pass
+def load_counts(path: str) -> dict[str, int]:
+    with open(path) as handle:
+        return parse_counts(handle.read())
 
 
-def as_json(counts):
+def as_json(counts: dict[str, int]) -> str:
     return json.dumps(OrderedDict(rank_counts(counts)))
+
+
+def median_count(values: list[int]) -> float:
+    ordered = sorted(values)
+    return float(ordered[len(ordered) // 2])
 
 
 if __name__ == "__main__":
@@ -100,4 +105,5 @@ if __name__ == "__main__":
     print(rank_counts(parsed))
     print(window_totals([1, 2, 3, 4], 2))
     print(first_label(parsed))
+    print(median_count([1, 2, 3, 4]))
     print(stamp())
