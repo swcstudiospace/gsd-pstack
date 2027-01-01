@@ -4819,6 +4819,8 @@ class PotetoExplainParity(unittest.TestCase):
         for marker in ("audit", "complete", "cleanup"):
             self.put(f".gsd/_dispatch/milestone-{marker}.done")
         self.assert_same("do phase things")
+        self.put(".planning/ROADMAP.md", b"\xff\xfe")
+        self.assert_same("do phase things")
 
     def test_nothing_is_written(self) -> None:
         self.roadmap(" ", " ")
