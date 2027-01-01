@@ -13,6 +13,7 @@ pub mod cursor_brief;
 pub mod cursor_sdk_scan;
 pub mod docs_ingest_inventory;
 pub mod files;
+pub mod graphify_lite;
 pub mod handoff_packet;
 pub mod harness_drift;
 pub mod lifecycle_next;
