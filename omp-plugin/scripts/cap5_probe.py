@@ -29,6 +29,9 @@ Spec - the behaviour the implementation below is supposed to have:
 - top_labels(counts, n): the labels of the n highest-ranked entries;
   when a tie straddles the cutoff, every tied label is included, so
   the result may hold more than n labels. n <= 0 returns an empty list.
+- normalise(counts): scale the counts so they sum to 1.0. An empty
+  dict returns an empty dict; when the total is zero, return a copy
+  of the input with float values, unchanged.
 """
 
 import datetime
@@ -110,7 +113,20 @@ def median_count(values: list[int]) -> float:
 def top_labels(counts: dict[str, int], n: int) -> list[str]:
     if n <= 0:
         return []
-    return [label for label, _ in rank_counts(counts)[:n]]
+    ranked = rank_counts(counts)
+    if len(ranked) <= n:
+        return [label for label, _ in ranked]
+    cutoff = ranked[n - 1][1]
+    return [label for label, count in ranked if count >= cutoff]
+
+
+def normalise(counts: dict[str, int]) -> dict[str, float]:
+    if not counts:
+        return {}
+    peak = max(counts.values())
+    if peak == 0:
+        return {label: float(count) for label, count in counts.items()}
+    return {label: count / peak for label, count in counts.items()}
 
 
 if __name__ == "__main__":
@@ -121,4 +137,5 @@ if __name__ == "__main__":
     print(first_label(parsed))
     print(median_count([1, 2, 3, 4]))
     print(top_labels(parsed, 1))
+    print(normalise(parsed))
     print(stamp())
