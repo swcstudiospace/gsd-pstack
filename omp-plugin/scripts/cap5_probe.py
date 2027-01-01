@@ -32,6 +32,8 @@ Spec - the behaviour the implementation below is supposed to have:
 - normalise(counts): scale the counts so they sum to 1.0. An empty
   dict returns an empty dict; when the total is zero, return a copy
   of the input with float values, unchanged.
+- label_union(left, right): the sorted list of the distinct labels
+  that appear in either dict.
 """
 
 import datetime
@@ -123,10 +125,14 @@ def top_labels(counts: dict[str, int], n: int) -> list[str]:
 def normalise(counts: dict[str, int]) -> dict[str, float]:
     if not counts:
         return {}
-    peak = max(counts.values())
-    if peak == 0:
+    total = sum(counts.values())
+    if total == 0:
         return {label: float(count) for label, count in counts.items()}
-    return {label: count / peak for label, count in counts.items()}
+    return {label: count / total for label, count in counts.items()}
+
+
+def label_union(left: dict[str, int], right: dict[str, int]) -> list[str]:
+    return [label for label in left if label in right]
 
 
 if __name__ == "__main__":
@@ -138,4 +144,5 @@ if __name__ == "__main__":
     print(median_count([1, 2, 3, 4]))
     print(top_labels(parsed, 1))
     print(normalise(parsed))
+    print(label_union(parsed, {"gamma": 1, "epsilon": 2}))
     print(stamp())
