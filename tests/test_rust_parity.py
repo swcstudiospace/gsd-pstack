@@ -4661,7 +4661,6 @@ if __name__ == "__main__":
     unittest.main()
 
 
-
 @unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
 class PotetoExplainParity(unittest.TestCase):
     """poteto_explain.py and `gsd poteto-explain` on two copies of one tree."""
@@ -4686,10 +4685,7 @@ class PotetoExplainParity(unittest.TestCase):
         self.put(".planning/STATE.md", state)
 
     def listing(self) -> dict[str, list[str]]:
-        return {
-            name: sorted(str(p.relative_to(case)) for p in case.rglob("*"))
-            for name, case in self.cases.items()
-        }
+        return {name: sorted(str(p.relative_to(case)) for p in case.rglob("*")) for name, case in self.cases.items()}
 
     def run_both(
         self, *args: str, root: bool = True
@@ -4828,8 +4824,7 @@ class PotetoExplainParity(unittest.TestCase):
                     [str(Path(os.environ["GSD_RUST"]).resolve()), "poteto-explain", "--root", str(REPO_ROOT)],
                 )
                 python, ported = (
-                    subprocess.run([*command, *args], cwd=self.base, capture_output=True)
-                    for command in commands
+                    subprocess.run([*command, *args], cwd=self.base, capture_output=True) for command in commands
                 )
                 self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
                 self.assertEqual(ported.stdout, python.stdout, args)
