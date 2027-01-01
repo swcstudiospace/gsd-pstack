@@ -5129,21 +5129,15 @@ class BlastRadiusScanParity(unittest.TestCase):
         path.write_bytes(text.encode() if isinstance(text, str) else text)
         return str(path)
 
-    def run_both(
-        self, *args: str
-    ) -> tuple[subprocess.CompletedProcess[bytes], subprocess.CompletedProcess[bytes]]:
+    def run_both(self, *args: str) -> tuple[subprocess.CompletedProcess[bytes], subprocess.CompletedProcess[bytes]]:
         commands = (
             [sys.executable, str(SCRIPTS / "blast_radius_scan.py")],
             [str(Path(os.environ["GSD_RUST"]).resolve()), "blast-radius-scan"],
         )
-        python, ported = (
-            subprocess.run([*command, *args], cwd=self.base, capture_output=True) for command in commands
-        )
+        python, ported = (subprocess.run([*command, *args], cwd=self.base, capture_output=True) for command in commands)
         return python, ported
 
-    def assert_same(
-        self, *args: str, stderr: bool = False
-    ) -> subprocess.CompletedProcess[bytes]:
+    def assert_same(self, *args: str, stderr: bool = False) -> subprocess.CompletedProcess[bytes]:
         python, ported = self.run_both(*args)
         self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
         self.assertEqual(ported.stdout, python.stdout, args)
@@ -5216,21 +5210,15 @@ class BlastRadiusScanParity(unittest.TestCase):
             2,
         )
         bad = self.changed(b"\xff not utf-8\n", "bad-changed.txt")
-        self.assertEqual(
-            self.assert_same("--root", str(self.root), "--changed", bad, stderr=True).returncode, 2
-        )
+        self.assertEqual(self.assert_same("--root", str(self.root), "--changed", bad, stderr=True).returncode, 2)
         self.assertEqual(
             self.assert_same("--root", str(self.root), "--changed", str(self.root), stderr=True).returncode,
             2,
         )
         self.assertEqual(self.assert_same().returncode, 2)
         self.assertEqual(self.assert_same("--root", str(self.root)).returncode, 2)
-        self.assertEqual(
-            self.assert_same("--root", str(self.root), "--changed", listed, "--bogus").returncode, 2
-        )
-        self.assertEqual(
-            self.assert_same("--root", str(self.root), "--changed", listed, "extra").returncode, 2
-        )
+        self.assertEqual(self.assert_same("--root", str(self.root), "--changed", listed, "--bogus").returncode, 2)
+        self.assertEqual(self.assert_same("--root", str(self.root), "--changed", listed, "extra").returncode, 2)
 
     def test_binary_unreadable_and_broken_link_files(self) -> None:
         self.write("lib/core.py", "def f():\n    return 1\n")
@@ -5306,9 +5294,7 @@ class BlastRadiusScanParity(unittest.TestCase):
 
     def test_the_repository_plugin_tree(self) -> None:
         listed = self.changed("scripts/blast_radius_scan.py\n", "repo-changed.txt")
-        done = self.assert_same(
-            "--root", str(REPO_ROOT / "omp-plugin"), "--changed", listed
-        )
+        done = self.assert_same("--root", str(REPO_ROOT / "omp-plugin"), "--changed", listed)
         # The real tree has dangling references, so both report them and exit 1.
         self.assertEqual(done.returncode, 1)
         self.assertEqual(json.loads(done.stdout)["counts"]["files"], 170)
