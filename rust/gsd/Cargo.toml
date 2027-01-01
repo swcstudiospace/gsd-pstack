@@ -11,6 +11,8 @@ publish = false
 # For `pyfmt`, the Python-compatible `repr`.
 gsd-run = { path = "../gsd-run" }
 regex = "1"
+unicode-ident = "1"
+unicode-normalization = "0.1"
 sha2 = "0.10"
 
 [lints.rust]

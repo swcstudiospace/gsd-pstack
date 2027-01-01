@@ -5292,12 +5292,40 @@ class BlastRadiusScanParity(unittest.TestCase):
             with self.subTest(root=root):
                 self.assert_same("--root", root, "--changed", listed)
 
+    def test_malformed_import_files_yield_no_edges(self) -> None:
+        self.write("lib/core.py", "def f():\n    return 1\n")
+        self.write("app/trailing.py", "import lib.core,\n")
+        self.write("app/spaced.py", "import lib.core extra\nimport lib.core\n")
+        self.write("app/emptyfrom.py", "from lib import\n")
+        self.write("app/badprefix.py", "rr'lib.core'\nimport lib.core\n")
+        self.write("app/annotation.py", "x: int = 5\nimport lib.core\n")
+        self.write("app/inline.py", "if True: import lib.core\n")
+        self.write("app/combining.py", "import lib.cafe\u0301\n")
+        self.write("lib/caf\u00e9.py", "VALUE = 1\n")
+        done = self.scan("lib/core.py\n")
+        self.assertEqual(done.returncode, 0)
+        payload = json.loads(done.stdout)
+        affected = {item["path"] for item in payload["affected"]}
+        # Only the well-formed files reference lib/core.py: the malformed ones are
+        # rejected whole by ast, and the combining-mark import names another file.
+        self.assertEqual(affected, {"app/annotation.py", "app/inline.py"})
+
     def test_the_repository_plugin_tree(self) -> None:
         listed = self.changed("scripts/blast_radius_scan.py\n", "repo-changed.txt")
         done = self.assert_same("--root", str(REPO_ROOT / "omp-plugin"), "--changed", listed)
         # The real tree has dangling references, so both report them and exit 1.
         self.assertEqual(done.returncode, 1)
-        self.assertEqual(json.loads(done.stdout)["counts"]["files"], 170)
+        # The expected file count is derived from the tree itself, through the script's
+        # own collector, so unrelated additions or removals under omp-plugin cannot
+        # break this test; what it asserts is that both scans count the same tree.
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("blast_radius_scan", SCRIPTS / "blast_radius_scan.py")
+        assert spec is not None and spec.loader is not None
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        expected_files = len(script._collect_files(REPO_ROOT / "omp-plugin"))
+        self.assertEqual(json.loads(done.stdout)["counts"]["files"], expected_files)
 
 
 if __name__ == "__main__":

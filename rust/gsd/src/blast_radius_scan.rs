@@ -9,10 +9,14 @@
 //! never mistaken for a statement. A file whose brackets don't balance or whose strings don't
 //! end — the shapes of syntax error a lexer can see — yields no import edges, as it does from
 //! the script; a file that starts with a byte-order mark or holds a NUL byte is likewise
-//! rejected whole. Two differences remain. A purely grammatical error in a file whose brackets
-//! balance (a misplaced colon in a `def` line, say) still yields no edges from the script,
-//! while the lexer reads the statements it can make sense of; and an import written inside an
-//! f-string format spec is not read as one.
+//! rejected whole. Import and from-import statements are themselves validated strictly — an
+//! empty module or name list, a trailing comma or dot, a missing comma, an alias after `*` and
+//! the like mark the whole file malformed, as `ast.parse` rejects it whole. One residual class
+//! remains: a purely grammatical error *outside* an import statement, in a file whose brackets
+//! balance and whose strings end (a misplaced colon in a `def` line with balanced brackets, an
+//! invalid assignment target, a `return` outside a function), still yields no edges from the
+//! script while the lexer reads the import statements it can make sense of; and an import
+//! written inside an f-string format spec is not read as one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
@@ -24,6 +28,7 @@ use std::process::ExitCode;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::argparse::{Argument, Parser, Stop};
 use crate::args;
@@ -391,34 +396,34 @@ enum Stmt {
     },
 }
 
-static NAME_START: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Pc}_]$").expect("the pattern is fixed")
-});
-static NAME_CONTINUE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[\p{L}\p{N}\p{Mn}\p{Mc}\p{Pc}_\x{00B7}\x{0387}]$").expect("the pattern is fixed")
-});
-
-/// Python's identifier rules (XID), which take combining marks and connector punctuation
-/// that Rust's `is_alphanumeric` leaves out.
+/// Python's identifier rules: a name starts with `_` or an XID-start character and continues
+/// with `_` or an XID-continue character — the `unicode-ident` crate's tables are the XID
+/// tables, so combining marks (Mn/Mc) and the other continue-only categories are taken in a
+/// continuation and kept out of a start, exactly as CPython's tokenizer has them.
 fn is_name_start(c: char) -> bool {
-    NAME_START.is_match(c.encode_utf8(&mut [0; 4]))
+    c == '_' || unicode_ident::is_xid_start(c)
 }
 
 fn is_name_char(c: char) -> bool {
-    NAME_CONTINUE.is_match(c.encode_utf8(&mut [0; 4]))
+    c == '_' || unicode_ident::is_xid_continue(c)
 }
 
-/// The name at `at`, and where it ends.
+/// The name at `at`, and where it ends. CPython's parser NFKC-normalises every identifier
+/// before `ast` sees it (PEP 3131), so a name written with a combining mark names the
+/// precomposed module: the name is normalised here the same way.
 fn read_name(chars: &[char], at: usize) -> (String, usize) {
     let mut end = at;
     while end < chars.len() && is_name_char(chars[end]) {
         end += 1;
     }
-    (chars[at..end].iter().collect(), end)
+    let raw: String = chars[at..end].iter().collect();
+    (raw.nfkc().collect(), end)
 }
 
 /// What a name directly before a quote means: its string prefix, where it is one of the
-/// combinations Python's tokenizer accepts (`rr` and `uu` are not among them).
+/// combinations Python's tokenizer accepts — `r`, `b`, `u`, `f`, `rb`, `br`, `rf` and `fr` in
+/// any case. Duplicates (`rr`, `uu`), `u` combined with anything, and `b` combined with `f`
+/// (CPython: "'b' and 'f' prefixes are incompatible") are not among them.
 fn prefix_of(name: &str) -> Option<(bool, bool)> {
     let mut chars = name.chars();
     let first = chars.next()?.to_ascii_lowercase();
@@ -432,16 +437,15 @@ fn prefix_of(name: &str) -> Option<(bool, bool)> {
         ('f', None) => Some((false, true)),
         ('r', Some('b')) | ('b', Some('r')) => Some((true, false)),
         ('r', Some('f')) | ('f', Some('r')) => Some((true, true)),
-        ('b', Some('f')) | ('f', Some('b')) => Some((false, true)),
         _ => None,
     }
 }
 
-/// Past the string whose quote stands at `at`; `raw` strings still keep a quote after a
-/// backslash from ending them, so one rule serves both. An f-string's replacement fields are
+/// Past the string whose quote stands at `at`; raw strings still keep a quote after a
+/// backslash from ending them, so one rule serves raw and non-raw alike. An f-string's replacement fields are
 /// scanned as code, so a string inside one is passed over too. A string that never ends sets
 /// `malformed`: `ast` rejects such a file whole.
-fn skip_string(chars: &[char], at: usize, _raw: bool, f: bool, malformed: &mut bool) -> usize {
+fn skip_string(chars: &[char], at: usize, f: bool, malformed: &mut bool) -> usize {
     let quote = chars[at];
     let triple = chars.get(at + 1) == Some(&quote) && chars.get(at + 2) == Some(&quote);
     let mut at = at + if triple { 3 } else { 1 };
@@ -498,7 +502,7 @@ fn skip_field(chars: &[char], mut at: usize, malformed: &mut bool) -> usize {
                 }
             }
             '"' | '\'' => {
-                at = skip_string(chars, at, false, false, malformed);
+                at = skip_string(chars, at, false, malformed);
             }
             '#' => {
                 while at < chars.len() && chars[at] != '\n' {
@@ -508,8 +512,8 @@ fn skip_field(chars: &[char], mut at: usize, malformed: &mut bool) -> usize {
             c if is_name_start(c) => {
                 let (name, end) = read_name(chars, at);
                 match (prefix_of(&name), chars.get(end)) {
-                    (Some((raw, f)), Some(&quote)) if quote == '"' || quote == '\'' => {
-                        at = skip_string(chars, end, raw, f, malformed);
+                    (Some((_, f)), Some(&quote)) if quote == '"' || quote == '\'' => {
+                        at = skip_string(chars, end, f, malformed);
                     }
                     _ => at = end,
                 }
@@ -603,14 +607,27 @@ fn lex(text: &str) -> (Vec<Tok>, bool) {
                 at += 1;
             }
             '"' | '\'' => {
-                at = skip_string(&chars, at, false, false, &mut malformed);
+                at = skip_string(&chars, at, false, &mut malformed);
                 tokens.push(Tok::Other);
             }
             c if is_name_start(c) => {
                 let (name, end) = read_name(&chars, at);
                 match (prefix_of(&name), chars.get(end)) {
-                    (Some((raw, f)), Some(&quote)) if quote == '"' || quote == '\'' => {
-                        at = skip_string(&chars, end, raw, f, &mut malformed);
+                    (Some((_, f)), Some(&quote)) if quote == '"' || quote == '\'' => {
+                        at = skip_string(&chars, end, f, &mut malformed);
+                        tokens.push(Tok::Other);
+                    }
+                    (None, Some(&quote))
+                        if (quote == '"' || quote == '\'')
+                            && !name.is_empty()
+                            && name
+                                .chars()
+                                .all(|c| "rbfu".contains(c.to_ascii_lowercase())) =>
+                    {
+                        // A prefix-shaped name that is not a legal prefix (`rr`, `bf`, ...):
+                        // CPython's tokenizer rejects the file, so it is malformed whole.
+                        malformed = true;
+                        at = skip_string(&chars, end, false, &mut malformed);
                         tokens.push(Tok::Other);
                     }
                     _ => {
@@ -632,8 +649,9 @@ fn lex(text: &str) -> (Vec<Tok>, bool) {
 }
 
 /// A dotted name at `at` (`a.b.c`, with spaces around the dots as the grammar allows), and
-/// where it ends.
-fn dotted(tokens: &[Tok], mut at: usize) -> Option<(String, usize)> {
+/// where it ends. A dot that no name follows is not the end of the name but a malformed
+/// statement — `import a.` is a syntax error, not an import of `a` — so it sets `invalid`.
+fn dotted(tokens: &[Tok], mut at: usize, invalid: &mut bool) -> Option<(String, usize)> {
     let Some(Tok::Name(first)) = tokens.get(at) else {
         return None;
     };
@@ -641,7 +659,8 @@ fn dotted(tokens: &[Tok], mut at: usize) -> Option<(String, usize)> {
     at += 1;
     while tokens.get(at) == Some(&Tok::Dot) {
         let Some(Tok::Name(part)) = tokens.get(at + 1) else {
-            break;
+            *invalid = true;
+            return None;
         };
         name.push('.');
         name.push_str(part);
@@ -650,47 +669,108 @@ fn dotted(tokens: &[Tok], mut at: usize) -> Option<(String, usize)> {
     Some((name, at))
 }
 
-/// Past an `as` name at `at`, where there is one.
-fn skip_alias(tokens: &[Tok], at: usize) -> usize {
-    if matches!(tokens.get(at), Some(Tok::Name(name)) if name == "as")
-        && matches!(tokens.get(at + 1), Some(Tok::Name(_)))
-    {
-        at + 2
+/// Past an `as` name at `at`, where there is one. An `as` that no single name follows is
+/// malformed, as the grammar has it.
+fn skip_alias(tokens: &[Tok], at: usize, invalid: &mut bool) -> usize {
+    if matches!(tokens.get(at), Some(Tok::Name(name)) if name == "as") {
+        if matches!(tokens.get(at + 1), Some(Tok::Name(_))) {
+            at + 2
+        } else {
+            *invalid = true;
+            at + 1
+        }
     } else {
         at
     }
 }
 
-/// The import statements among the tokens, in the order they stand. A statement starts after a
-/// logical newline, a semicolon or a colon; `from` in `yield from` and `raise ... from` never
-/// stands at one of those places.
-fn statements(tokens: &[Tok]) -> Vec<Stmt> {
+/// Whether the token at `at` can end an import statement: a logical newline, a semicolon or
+/// the end of the file. Anything else standing there — a second name with no comma, a dot, a
+/// colon — is a form `ast` rejects.
+fn at_statement_end(tokens: &[Tok], at: usize) -> bool {
+    matches!(tokens.get(at), None | Some(Tok::Newline | Tok::Semi))
+}
+
+/// The compound keywords whose header a suite colon can end.
+fn is_compound_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "if" | "elif"
+            | "else"
+            | "for"
+            | "while"
+            | "def"
+            | "class"
+            | "try"
+            | "except"
+            | "finally"
+            | "with"
+            | "match"
+            | "case"
+            | "async"
+    )
+}
+
+/// The import statements among the tokens, in the order they stand — or `None` where any
+/// import statement among them is malformed, because `ast.parse` rejects such a file whole
+/// and the script takes no edges from it at all. A statement starts after a logical newline,
+/// a semicolon or a suite colon; `from` in `yield from` and `raise ... from` never stands at
+/// one of those places. A colon is a suite colon only where the segment it ends began with a
+/// compound keyword: a lambda colon, a variable-annotation colon and every bracketed colon
+/// (which `lex` already keeps from being a `Colon` token at all) start nothing.
+fn statements(tokens: &[Tok]) -> Option<Vec<Stmt>> {
     let mut found = Vec::new();
+    let mut invalid = false;
     let mut at = 0;
     let mut start = true;
+    // The segment since the last newline, semicolon or colon, and whether it began with a
+    // compound keyword — only such a segment's colon is a suite colon.
+    let mut segment_first = true;
+    let mut suite_segment = false;
     while at < tokens.len() {
         match &tokens[at] {
-            Tok::Newline | Tok::Semi | Tok::Colon => {
+            Tok::Newline | Tok::Semi => {
                 start = true;
+                segment_first = true;
+                suite_segment = false;
+                at += 1;
+            }
+            Tok::Colon => {
+                start = suite_segment;
+                segment_first = true;
+                suite_segment = false;
                 at += 1;
             }
             Tok::Name(name) if start && name == "import" => {
+                segment_first = false;
                 at += 1;
                 let mut names = Vec::new();
-                while let Some((name, next)) = dotted(tokens, at) {
-                    names.push(name);
-                    at = skip_alias(tokens, next);
-                    if tokens.get(at) != Some(&Tok::Comma) {
+                loop {
+                    match dotted(tokens, at, &mut invalid) {
+                        Some((name, next)) => {
+                            names.push(name);
+                            at = skip_alias(tokens, next, &mut invalid);
+                        }
+                        None => {
+                            invalid = true;
+                            break;
+                        }
+                    }
+                    if invalid || tokens.get(at) != Some(&Tok::Comma) {
                         break;
                     }
                     at += 1;
                 }
-                if !names.is_empty() {
+                if names.is_empty() || !at_statement_end(tokens, at) {
+                    invalid = true;
+                }
+                if !invalid {
                     found.push(Stmt::Import(names));
                 }
                 start = false;
             }
             Tok::Name(name) if start && name == "from" => {
+                segment_first = false;
                 at += 1;
                 let mut level = 0;
                 while tokens.get(at) == Some(&Tok::Dot) {
@@ -698,42 +778,81 @@ fn statements(tokens: &[Tok]) -> Vec<Stmt> {
                     at += 1;
                 }
                 let mut module = String::new();
-                if !matches!(tokens.get(at), Some(Tok::Name(name)) if name == "import")
-                    && let Some((name, next)) = dotted(tokens, at)
-                {
-                    module = name;
-                    at = next;
+                if !matches!(tokens.get(at), Some(Tok::Name(name)) if name == "import") {
+                    match dotted(tokens, at, &mut invalid) {
+                        Some((name, next)) => {
+                            module = name;
+                            at = next;
+                        }
+                        None => {
+                            if level == 0 {
+                                invalid = true;
+                            }
+                        }
+                    }
+                }
+                if level == 0 && module.is_empty() {
+                    // `from import x`: no dots and no module is not a from-import.
+                    invalid = true;
                 }
                 if matches!(tokens.get(at), Some(Tok::Name(name)) if name == "import") {
                     at += 1;
+                } else {
+                    invalid = true;
+                }
+                if !invalid {
                     let parens = tokens.get(at) == Some(&Tok::LParen);
                     if parens {
                         at += 1;
                     }
                     let mut names = Vec::new();
-                    loop {
-                        match tokens.get(at) {
-                            Some(Tok::Name(name)) => {
-                                names.push(name.clone());
-                                at = skip_alias(tokens, at + 1);
+                    if tokens.get(at) == Some(&Tok::Star) && !parens {
+                        names.push("*".to_owned());
+                        at += 1;
+                    } else {
+                        loop {
+                            match tokens.get(at) {
+                                Some(Tok::Name(name)) => {
+                                    names.push(name.clone());
+                                    at = skip_alias(tokens, at + 1, &mut invalid);
+                                }
+                                Some(Tok::RParen) if parens => break,
+                                _ => {
+                                    invalid = true;
+                                    break;
+                                }
                             }
-                            Some(Tok::Star) => {
-                                names.push("*".to_owned());
-                                at = skip_alias(tokens, at + 1);
-                            }
-                            Some(Tok::Comma) => at += 1,
-                            Some(Tok::RParen) if parens => {
-                                at += 1;
+                            if invalid {
                                 break;
                             }
-                            Some(Tok::Newline | Tok::Semi) | None if !parens => break,
-                            Some(_) if parens => at += 1,
-                            _ => break,
+                            match tokens.get(at) {
+                                Some(Tok::Comma) => {
+                                    at += 1;
+                                    // A trailing comma is allowed inside parentheses only.
+                                    if parens && tokens.get(at) == Some(&Tok::RParen) {
+                                        break;
+                                    }
+                                }
+                                Some(Tok::RParen) if parens => break,
+                                _ if !parens => break,
+                                _ => {
+                                    invalid = true;
+                                    break;
+                                }
+                            }
                         }
                     }
-                    // Without dots a from-import needs its module: `from import x` is not
-                    // one, and the script's parser rejects the file that holds it.
-                    if level > 0 || !module.is_empty() {
+                    if parens {
+                        if tokens.get(at) == Some(&Tok::RParen) {
+                            at += 1;
+                        } else {
+                            invalid = true;
+                        }
+                    }
+                    if names.is_empty() || !at_statement_end(tokens, at) {
+                        invalid = true;
+                    }
+                    if !invalid {
                         found.push(Stmt::FromImport {
                             level,
                             module,
@@ -743,13 +862,22 @@ fn statements(tokens: &[Tok]) -> Vec<Stmt> {
                 }
                 start = false;
             }
+            Tok::Name(name) => {
+                if segment_first {
+                    suite_segment = is_compound_keyword(name);
+                    segment_first = false;
+                }
+                start = false;
+                at += 1;
+            }
             _ => {
+                segment_first = false;
                 start = false;
                 at += 1;
             }
         }
     }
-    found
+    if invalid { None } else { Some(found) }
 }
 
 /// The `(targets, dangling details)` of a Python file's import statements, as `_python_edges`
@@ -770,6 +898,9 @@ fn python_edges(
     if malformed {
         return (HashSet::new(), Vec::new());
     }
+    let Some(statements) = statements(&tokens) else {
+        return (HashSet::new(), Vec::new());
+    };
     let source_dir = dirname(source);
     let resolve = |base_dirs: &[&[u32]], dotted_name: &str| -> Vec<Points> {
         let dotted_name = points(dotted_name);
@@ -785,7 +916,7 @@ fn python_edges(
     };
     let mut targets = HashSet::new();
     let mut dangling = Vec::new();
-    for statement in statements(&tokens) {
+    for statement in statements {
         match statement {
             Stmt::Import(names) => {
                 for name in &names {
@@ -1278,6 +1409,21 @@ x = 1; from lib import *
             "import lib.core)\n",
             "from import lib\n",
             "x = data[0:import]\n",
+            // A malformed import statement poisons the whole file, valid imports included.
+            "import lib.core extra\nimport lib.core\n",
+            "import lib.core,\n",
+            "import lib.core,, lib.core\n",
+            "import lib.\n",
+            "import\n",
+            "from lib import\n",
+            "from lib import ()\n",
+            "from lib import core,\n",
+            "from lib import * as star\n",
+            "import lib.core as lib.core\n",
+            // An invalid string prefix is a tokenizer error, not a name and a string.
+            "rr'lib.core'\nimport lib.core\n",
+            "bf'lib.core'\nimport lib.core\n",
+            "uu'lib.core'\nimport lib.core\n",
         ] {
             let (targets, dangling) = python_edges(&points("main.py"), text, &nodes, &top_levels);
             assert!(targets.is_empty() && dangling.is_empty(), "{text:?}");
@@ -1290,6 +1436,52 @@ x = 1; from lib import *
             &top_levels,
         );
         assert_eq!(targets, nodes);
+    }
+
+    #[test]
+    fn suite_colons_only_start_statements() {
+        let nodes: HashSet<Points> = [points("lib/core.py")].into_iter().collect();
+        let top_levels: HashSet<Points> = [points("lib")].into_iter().collect();
+        for text in [
+            "if True: import lib.core\n",
+            "try: import lib.core\nexcept ImportError: pass\n",
+            "x: int = 5\nimport lib.core\n",
+            "f = lambda: 1\nimport lib.core\n",
+            "x = data[0:2]\nimport lib.core\n",
+        ] {
+            let (targets, _) = python_edges(&points("main.py"), text, &nodes, &top_levels);
+            assert_eq!(targets, nodes, "{text:?}");
+        }
+        // A name after a lambda or annotation colon is not an import statement.
+        for text in ["f = lambda: import\n", "x: import = 5\n"] {
+            let (targets, dangling) = python_edges(&points("main.py"), text, &nodes, &top_levels);
+            assert!(targets.is_empty() && dangling.is_empty(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn combining_mark_identifiers_and_legal_prefixes() {
+        // A module name carrying a combining acute (U+0301) is one identifier in Python,
+        // and the parser NFKC-normalises it, so it names the precomposed (U+00E9) file.
+        let nodes: HashSet<Points> = [points("lib/caf\u{e9}.py")].into_iter().collect();
+        let top_levels: HashSet<Points> = [points("lib")].into_iter().collect();
+        let (targets, _) = python_edges(
+            &points("main.py"),
+            "import lib.cafe\u{301}\n",
+            &nodes,
+            &top_levels,
+        );
+        assert_eq!(targets, nodes);
+        // Legal prefixes still pass their strings over.
+        let nodes: HashSet<Points> = [points("lib/core.py")].into_iter().collect();
+        for text in [
+            "s = rb'import lib.nope'\nimport lib.core\n",
+            "s = Rf'import lib.nope'\nimport lib.core\n",
+            "s = u'import lib.nope'\nimport lib.core\n",
+        ] {
+            let (targets, _) = python_edges(&points("main.py"), text, &nodes, &top_levels);
+            assert_eq!(targets, nodes, "{text:?}");
+        }
     }
 
     #[test]
