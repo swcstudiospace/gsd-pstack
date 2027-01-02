@@ -12,6 +12,7 @@ pub mod codebase_inventory;
 mod core_contract;
 pub mod cursor_brief;
 pub mod cursor_sdk_scan;
+pub mod dispatch_events;
 pub mod docs_ingest_inventory;
 pub mod files;
 pub mod fsio;

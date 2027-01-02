@@ -4843,6 +4843,245 @@ class PotetoExplainParity(unittest.TestCase):
                 self.assertEqual(ported.stdout, python.stdout, args)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class DispatchEventsParity(unittest.TestCase):
+    """Each command runs in two copies of a repository, one per implementation, which must stay alike.
+
+    The one field that cannot be pinned is the wall-clock `ts` each emit stamps (the script's
+    clock has no override outside its self-test), so `ts` — and the model's `started_at` /
+    `ended_at`, which copy it — are normalised to a marker in both sides' output and log
+    bytes. Nothing else is normalised.
+    """
+
+    EVENTS = ".gsd/_events"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.sides = (self.base / "py", self.base / "rs")
+        for side in self.sides:
+            (side / "repo").mkdir(parents=True)
+
+    def commands(self) -> tuple[list[str], list[str]]:
+        return (
+            [sys.executable, str(SCRIPTS / "dispatch_events.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "dispatch-events"],
+        )
+
+    @staticmethod
+    def norm(data: bytes) -> bytes:
+        data = re.sub(rb'"ts":\s*"[^"]*"', b'"ts": "T"', data)
+        data = re.sub(rb'"started_at": "[^"]*"', b'"started_at": "T"', data)
+        data = re.sub(rb'"ended_at": "[^"]*"', b'"ended_at": "T"', data)
+        return data
+
+    def seed(self, rel: str, data: bytes) -> None:
+        for side in self.sides:
+            path = side / "repo" / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+    def held(self, side: Path) -> dict[str, tuple[int, bytes]]:
+        return {
+            str(path.relative_to(side)): (path.stat().st_mode, self.norm(path.read_bytes()))
+            for path in sorted(side.rglob("*"))
+            if path.is_file() and not path.is_symlink()
+        }
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        python, ported = (
+            subprocess.run([*command, *args], cwd=side, capture_output=True)
+            for command, side in zip(self.commands(), self.sides)
+        )
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        if not {"-h", "--help"} & set(args):
+            self.assertEqual(self.norm(ported.stdout), self.norm(python.stdout), args)
+        self.assertEqual(ported.stderr, python.stderr, args)
+        self.assertEqual(self.held(self.sides[1]), self.held(self.sides[0]), args)
+        return ported.returncode, ported.stdout
+
+    def say(self, *args: str) -> tuple[int, bytes]:
+        return self.assert_same("--repo", "repo", *args)
+
+    def test_self_test(self) -> None:
+        code, out = self.assert_same("--self-test")
+        self.assertEqual(code, 0)
+        self.assertTrue(out.endswith(b"PASS\n"))
+
+    def test_a_run_from_start_to_end(self) -> None:
+        # The events directory does not exist yet on either side.
+        self.assertEqual(self.say("emit", "run-1", "run.started")[0], 0)
+        self.say("emit", "run-1", "unit.bound", "--unit-id", "u1", "--subcommand", "alpha-fix",
+                 "--workbook", "docs/a.md", "--record-id", "run-a")
+        self.say("emit", "run-1", "unit.bound", "--unit-id", "u2", "--subcommand", "beta-build",
+                 "--workbook", "docs/b.md", "--record-id", "run-b")
+        self.say("emit", "run-1", "unit.parked", "--unit-id", "u3")
+        self.say("emit", "run-1", "unit.started", "--unit-id", "u1")
+        self.say("emit", "run-1", "unit.succeeded", "--unit-id", "u1", "--duration-ms", "12")
+        self.say("emit", "run-1", "unit.failed", "--unit-id", "u2", "--error-code", "gate.fail",
+                 "--error-summary", "boom")
+        self.say("emit", "run-1", "run.finished")
+        self.assertEqual(self.say("show", "run-1")[0], 0)
+        # A second run, so `latest` has a choice; seq restarts per run.
+        self.say("emit", "run-2", "run.started")
+        self.say("emit", "run-2", "unit.bound", "--unit-id", "w1")
+        self.say("emit", "run-2", "unit.started", "--unit-id", "w1")
+        self.assertEqual(self.say("show", "latest")[0], 0)
+        self.assertEqual(self.say("show", "run-2")[0], 0)
+        self.assertEqual(self.say("show", "run-1")[0], 0)
+
+    def test_refusals_write_nothing(self) -> None:
+        self.say("emit", "run-1", "run.started")
+        for args in (
+            ("emit", "bad id", "run.started"),
+            ("emit", "run-1", "nope"),
+            ("emit", "run-1", "unit.bound"),
+            ("emit", "run-1", "unit.bound", "--unit-id", "Bad_ID!"),
+            ("emit", "run-1", "unit.bound", "--unit-id", "u1", "--subcommand", "Bad Name"),
+            ("emit", "run-1", "unit.bound", "--unit-id", "u1", "--workbook", "../escape.md"),
+            ("emit", "run-1", "unit.bound", "--unit-id", "u1", "--workbook", "a/../../b.md"),
+            ("emit", "run-1", "unit.bound", "--unit-id", "u1", "--workbook", "/abs.md"),
+            ("emit", "run-1", "unit.bound", "--unit-id", "u1", "--workbook", "C:\\win.md"),
+            ("emit", "run-1", "unit.bound", "--unit-id", "u1", "--workbook", "x" * 201),
+            ("emit", "run-1", "unit.bound", "--unit-id", "u1", "--record-id", "bad id"),
+            ("emit", "run-1", "unit.failed", "--unit-id", "u1", "--error-summary", "no code"),
+            ("emit", "run-1", "unit.failed", "--unit-id", "u1", "--error-code", "Bad Code"),
+            ("emit", "run-1", "unit.succeeded", "--unit-id", "u1", "--duration-ms", "-1"),
+            ("emit", "run-1", "unit.succeeded", "--unit-id", "u1", "--duration-ms", "9007199254740993"),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.say(*args)[0], 1)
+        # A unit id on a run event is dropped by the allowlist, not a refusal.
+        self.assertEqual(self.say("emit", "run-1", "run.started", "--unit-id", "u1")[0], 0)
+        self.assertEqual(self.say("show", "run-1")[0], 0)
+
+    def test_scrubbing_truncation_and_relativisation(self) -> None:
+        # Each side is told its own repo path; the log must hold neither it nor the secrets,
+        # and both sides' logs must come out alike.
+        outcomes = []
+        for command, side in zip(self.commands(), self.sides):
+            summary = (
+                f"\x1b[31mfailed\x1b[0m at {side}/repo/x.py password=hunter2 "
+                f"sk-{'A1b2C3d4E5f6G7h8I9j0'} " + "y" * 400
+            )
+            done = subprocess.run(
+                [*command, "--repo", "repo", "emit", "run-1", "unit.failed",
+                 "--unit-id", "u1", "--error-code", "gate.fail", "--error-summary", summary],
+                cwd=side, capture_output=True,
+            )
+            shown = subprocess.run(
+                [*command, "--repo", "repo", "show", "run-1"], cwd=side, capture_output=True
+            )
+            outcomes.append((done, shown, self.held(side)))
+        (done_py, shown_py, held_py), (done_rs, shown_rs, held_rs) = outcomes
+        self.assertEqual((done_rs.returncode, done_rs.stdout, done_rs.stderr),
+                         (done_py.returncode, done_py.stdout, done_py.stderr))
+        self.assertEqual(self.norm(shown_rs.stdout), self.norm(shown_py.stdout))
+        self.assertEqual(shown_rs.returncode, shown_py.returncode)
+        self.assertEqual(held_rs, held_py)
+        log = held_py["repo/.gsd/_events/run-1.jsonl"][1]
+        self.assertNotIn(b"hunter2", log)
+        self.assertNotIn(b"A1b2C3d4E5f6G7h8I9j0", log)
+
+    def test_seeded_logs_and_the_reducer(self) -> None:
+        def envelope(seq: int, type_: str, **extra: Any) -> str:
+            base: dict[str, Any] = {
+                "schema_version": 1, "event_id": f"run-5:{seq}", "run_id": "run-5",
+                "seq": seq, "type": type_, "ts": "2026-01-01T00:00:00Z", "unit_id": None,
+                "subcommand": None, "workbook": None, "workbooks": None, "record_id": None,
+                "duration_ms": None, "error": None, "detail": None,
+            }
+            base.update(extra)
+            return json.dumps(base, sort_keys=True)
+
+        lines = [
+            envelope(2, "unit.bound", unit_id="u1", subcommand="alpha",
+                     workbooks=["docs/a.md", "docs/b.md"],
+                     steps=[{"workbook": "docs/a.md", "ok": True}]),
+            envelope(2, "unit.bound", unit_id="u1", subcommand="alpha",
+                     workbooks=["docs/a.md", "docs/b.md"],
+                     steps=[{"workbook": "docs/a.md", "ok": True}]),
+            envelope(4, "unit.started", unit_id="u1"),
+            envelope(5, "run.finished", detail={"succeeded": 0, "failed": 0, "parked": 0, "pending": 1}),
+            envelope(6, "unit.succeeded", unit_id="u9", workbooks="notalist"),
+            envelope(7, "unit.succeeded", unit_id="u8", steps=[{"workbook": "x.md"}]),
+            envelope(8, "unit.failed", unit_id="u7", detail={"units": "two"}),
+            json.dumps({"schema_version": 2, "event_id": "run-5:9", "run_id": "run-5",
+                        "seq": 9, "type": "run.started"}),
+            json.dumps({"schema_version": 1, "event_id": "run-5:10", "run_id": "other",
+                        "seq": 10, "type": "run.started"}),
+            "not json",
+            "42",
+        ]
+        self.seed(f"{self.EVENTS}/run-5.jsonl", ("\n".join(lines) + "\n").encode())
+        self.assertEqual(self.say("show", "run-5")[0], 1)
+        self.assertEqual(self.say("show", "latest")[0], 1)
+
+    def test_torn_tail_then_emit_and_show(self) -> None:
+        good = json.dumps({"schema_version": 1, "event_id": "run-9:1", "run_id": "run-9",
+                           "seq": 1, "type": "run.started"})
+        self.seed(f"{self.EVENTS}/run-9.jsonl",
+                  (good + '\n{"schema_version": 1, "ev').encode())
+        self.assertEqual(self.say("show", "run-9")[0], 1)
+        self.assertEqual(self.say("emit", "run-9", "run.finished")[0], 0)
+        self.assertEqual(self.say("show", "run-9")[0], 1)
+        self.assertEqual(self.say("show", "latest")[0], 1)
+
+    def test_latest_picks_newest_then_name(self) -> None:
+        line = b'{"schema_version": 1}\n'
+        self.seed(f"{self.EVENTS}/run-a.jsonl", line)
+        self.seed(f"{self.EVENTS}/run-b.jsonl", line)
+        for side in self.sides:
+            events = side / "repo" / self.EVENTS
+            os.utime(events / "run-a.jsonl", ns=(1_000_000_000, 1_000_000_000))
+            os.utime(events / "run-b.jsonl", ns=(2_000_000_000, 2_000_000_000))
+        code, out = self.say("show", "latest")
+        self.assertIn(b'"run_id": "run-b"', out)
+        for side in self.sides:
+            events = side / "repo" / self.EVENTS
+            os.utime(events / "run-b.jsonl", ns=(1_000_000_000, 1_000_000_000))
+        code, out = self.say("show", "latest")
+        self.assertIn(b'"run_id": "run-b"', out)
+
+    def test_paths_that_are_not_what_they_seem(self) -> None:
+        # A symlinked log is refused by both readers.
+        for side in self.sides:
+            events = side / "repo" / self.EVENTS
+            events.mkdir(parents=True)
+            (side / "repo" / "target.jsonl").write_bytes(b"{}\n")
+            (events / "run-l.jsonl").symlink_to(side / "repo" / "target.jsonl")
+        self.assertEqual(self.say("show", "run-l")[0], 1)
+        # An events path that is a file refuses both emit and show.
+        for side in self.sides:
+            events = side / "repo" / self.EVENTS
+            (events / "run-l.jsonl").unlink()
+            events.rmdir()
+            (side / "repo" / ".gsd" / "_events").write_bytes(b"not a dir")
+        self.assertEqual(self.say("emit", "run-1", "run.started")[0], 1)
+        self.assertEqual(self.say("show", "run-1")[0], 1)
+
+    def test_usage_errors(self) -> None:
+        for args, code in (
+            ((), 2),
+            (("show",), 2),
+            (("emit",), 2),
+            (("emit", "run-1"), 2),
+            (("nope",), 2),
+            (("show", "run-1", "extra"), 2),
+            (("show", "bad id"), 2),
+            (("show", "latest"), 1),
+            (("emit", "run-1", "run.started", "--duration-ms", "abc"), 2),
+            (("emit", "run-1", "run.started", "--duration-ms", "1.5"), 2),
+            (("emit", "run-1", "run.started", "--bogus"), 2),
+            (("--repo",), 2),
+            (("--repo", "nowhere", "show", "run-1"), 2),
+            (("--self-test", "x"), 2),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], code)
+
+
 if __name__ == "__main__":
     unittest.main()
 
