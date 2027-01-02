@@ -33,6 +33,7 @@ use gsd::progress_report;
 use gsd::pstack_docs_check;
 use gsd::ralph_milestone;
 use gsd::review_gate;
+use gsd::skill_chains;
 use gsd::sync_ledger;
 use gsd::thread_store;
 use gsd::verification_map_check;
@@ -61,6 +62,7 @@ subcommands:
   marketplace-inventory   a plugins tree checked against its marketplace manifest
   merge-conflict-scan     unmerged paths and conflict markers in a working tree
   review-gate             the review-evidence checklist of a pull request, scored out of 5
+  skill-chains            declarative skill cross-reference chains for subcommands
   work-digest             commits by day and by file, from a file or git log
   workflow-stack          workflow stacks: check, plan and breaker state
   milestone-close-check   whether every phase of the milestone has a summary
@@ -114,6 +116,7 @@ fn main() -> ExitCode {
         Some((&b"cursor-brief", rest)) => cursor_brief::run(rest),
         Some((&b"progress-report", rest)) => progress_report::run(rest),
         Some((&b"review-gate", rest)) => review_gate::run(rest),
+        Some((&b"skill-chains", rest)) => skill_chains::run(rest),
         Some((&b"ralph-milestone", rest)) => ralph_milestone::run(rest),
         Some((&b"pstack-docs-check", rest)) => pstack_docs_check::run(rest),
         Some((&b"sync-ledger", rest)) => sync_ledger::run(rest),

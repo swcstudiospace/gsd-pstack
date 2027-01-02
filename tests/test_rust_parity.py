@@ -5328,5 +5328,434 @@ class BlastRadiusScanParity(unittest.TestCase):
         self.assertEqual(json.loads(done.stdout)["counts"]["files"], expected_files)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class SkillChainsParity(unittest.TestCase):
+    """skill_chains.py and `gsd skill-chains` on fixture repos, byte for byte."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.root = self.base / "root"
+        self.root.mkdir()
+
+    def write(self, rel: str, data: bytes | str = "data\n") -> None:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def run_both(self, *args: str) -> tuple[subprocess.CompletedProcess[bytes], subprocess.CompletedProcess[bytes]]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "skill_chains.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "skill-chains"],
+        )
+        python, ported = (subprocess.run([*command, *args], cwd=self.base, capture_output=True) for command in commands)
+        return python, ported
+
+    def assert_same(self, *args: str) -> subprocess.CompletedProcess[bytes]:
+        python, ported = self.run_both(*args)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        self.assertEqual(ported.stderr, python.stderr, args)
+        return ported
+
+    # -- fixture -----------------------------------------------------------
+
+    def overlay(self) -> dict[str, Any]:
+        return {
+            "schema_version": 1,
+            "enabled": True,
+            "pack": "superpowers",
+            "precedence": ["p"],
+            "excluded": {},
+            "skills": {
+                "tdd": {"audience": "worker", "iron_law": "LAW", "directives": ["d"]},
+                "sys": {"audience": "worker", "iron_law": None, "directives": ["d"]},
+                "boss": {"audience": "orchestrator", "iron_law": "BOSS", "directives": ["d"]},
+            },
+            "always": [],
+            "attach": {},
+            "flow": [{"step": "s", "tool": "alpha", "skills": ["tdd"]}],
+        }
+
+    def entry(self, **overrides: Any) -> dict[str, Any]:
+        base: dict[str, Any] = {
+            "id": "alpha-main",
+            "subcommand": "alpha",
+            "invocation_point": "post-plan",
+            "purpose": "do the thing",
+            "precedence": 10,
+            "skills": ["superpowers:tdd"],
+            "workbook": "plugins/pstack/skills/poteto-mode/playbooks/x.md",
+            "expected_output": ["name", "iron_law"],
+            "failure_policy": "fail_run",
+            "verification_participating": False,
+            "requires": ["goal"],
+            "chain": [],
+        }
+        base.update(overrides)
+        return base
+
+    def fixture(self, entries: list[dict[str, Any]] | None = None, max_depth: int = 2) -> None:
+        self.write(
+            "omp-plugin/registry/tools.json",
+            json.dumps({"tools": [{"name": "alpha"}, {"name": "beta"}, {"name": "gamma"}]}),
+        )
+        self.write("omp-plugin/registry/superpowers.json", json.dumps(self.overlay()))
+        self.write(
+            "superpowers/skills/tdd/SKILL.md",
+            "---\nname: tdd\ndescription: Use when testing\n---\nLAW\n",
+        )
+        self.write(
+            "superpowers/skills/sys/SKILL.md",
+            "---\nname: sys\ndescription: Debug it\n---\nbody\n",
+        )
+        self.write("superpowers/skills/boss/SKILL.md", "---\nname: boss\n---\nbody\n")
+        self.write(
+            "plugins/plug/skills/helper/SKILL.md",
+            "---\nname: helper\ndescription: Helps out\n---\nbody\n",
+        )
+        self.write("gsd-core/skills/deep/SKILL.md", "---\ndescription: Deep skill\n---\nbody\n")
+        self.write("extras/thing/SKILL.md", "---\nname: thing\n---\nbody\n")
+        self.write("plugins/pstack/skills/poteto-mode/playbooks/x.md", "# Workbook\n\n1. step\n")
+        self.write("plugins/pstack/skills/poteto-mode/playbooks/empty.md", "")
+        if entries is None:
+            entries = [
+                self.entry(),
+                self.entry(
+                    id="alpha-low",
+                    precedence=5,
+                    skills=["cursor:helper"],
+                    workbook=None,
+                    expected_output=["name"],
+                    failure_policy="degrade",
+                    requires=[],
+                ),
+                self.entry(
+                    id="beta-main",
+                    subcommand="beta",
+                    invocation_point="pre-discuss",
+                    skills=["cursor:deep", "cursor:extras/thing"],
+                    workbook=None,
+                    expected_output=["name", "description"],
+                    requires=[],
+                ),
+                self.entry(
+                    id="gamma-main",
+                    subcommand="gamma",
+                    invocation_point="phase-audit",
+                    skills=["superpowers:sys"],
+                    workbook=None,
+                    expected_output=["name"],
+                    requires=["phase"],
+                ),
+            ]
+        self.manifest({"schema_version": 1, "max_depth": max_depth, "entries": entries})
+
+    def manifest(self, data: Any) -> None:
+        self.write(
+            "omp-plugin/registry/skill-chains.json",
+            data if isinstance(data, str) else json.dumps(data),
+        )
+
+    def check(self) -> subprocess.CompletedProcess[bytes]:
+        return self.assert_same("check", "--repo", str(self.root))
+
+    # -- self-test and check ------------------------------------------------
+
+    @unittest.skipUnless(
+        (REPO_ROOT / "superpowers" / "skills").is_dir()
+        and (REPO_ROOT / "plugins" / "pstack" / "skills" / "poteto-mode" / "playbooks").is_dir(),
+        "the shipped pack and playbooks are not checked out here",
+    )
+    def test_self_test(self) -> None:
+        done = self.assert_same("--self-test")
+        self.assertEqual(done.returncode, 0)
+
+    @unittest.skipUnless(
+        (REPO_ROOT / "superpowers" / "skills").is_dir()
+        and (REPO_ROOT / "plugins" / "pstack" / "skills" / "poteto-mode" / "playbooks").is_dir(),
+        "the shipped pack and playbooks are not checked out here",
+    )
+    def test_the_repository_tree(self) -> None:
+        done = self.assert_same("check", "--repo", str(REPO_ROOT))
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.stdout, b"skill chains: ok\n")
+
+    def test_check_ok(self) -> None:
+        self.fixture()
+        done = self.check()
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.stdout, b"skill chains: ok\n")
+
+    def test_check_missing_manifest(self) -> None:
+        done = self.check()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(b"missing", done.stdout)
+
+    def test_check_manifest_shapes(self) -> None:
+        self.fixture()
+        for raw in ("[]", '"text"', "{not json", '{"schema_version": 2, "max_depth": 2, "entries": []}',
+                    '{"schema_version": 1, "max_depth": -1, "entries": []}',
+                    '{"schema_version": 1, "max_depth": 2, "entries": {}}',
+                    '{"schema_version": 1, "max_depth": 2, "entries": [], "bogus": 1}'):
+            with self.subTest(raw=raw):
+                self.manifest(raw)
+                self.assertEqual(self.check().returncode, 1)
+
+    def test_check_entry_findings(self) -> None:
+        cases: list[tuple[str, dict[str, Any]]] = [
+            ("bad id", {"id": "Bad_Name"}),
+            ("long id", {"id": "a" * 65}),
+            ("unknown key", {"bogus": 1}),
+            ("bad subcommand", {"subcommand": "nope"}),
+            ("bad point", {"invocation_point": "whenever"}),
+            ("long purpose", {"purpose": "x" * 201}),
+            ("blank purpose", {"purpose": "  "}),
+            ("precedence low", {"precedence": 0}),
+            ("precedence high", {"precedence": 101}),
+            ("precedence float", {"precedence": 1.5}),
+            ("no skills", {"skills": []}),
+            ("many skills", {"skills": ["superpowers:tdd"] * 9}),
+            ("duplicate skill", {"skills": ["superpowers:tdd", "superpowers:tdd"]}),
+            ("unknown superpowers", {"skills": ["superpowers:nope"]}),
+            ("orchestrator skill", {"skills": ["superpowers:boss"]}),
+            ("bad ref", {"skills": ["other:tdd"]}),
+            ("bare ref", {"skills": ["tdd"]}),
+            ("unknown cursor", {"skills": ["cursor:nope"]}),
+            ("bad cursor name", {"skills": ["cursor:Not_Kebab"]}),
+            ("cursor escape", {"skills": ["cursor:../outside"]}),
+            ("workbook shape", {"workbook": "docs/x.md"}),
+            ("workbook missing", {"workbook": "plugins/pstack/skills/poteto-mode/playbooks/gone.md"}),
+            ("workbook empty string", {"workbook": ""}),
+            ("bad expected field", {"expected_output": ["name", "nope"]}),
+            ("empty expected", {"expected_output": []}),
+            ("bad policy", {"failure_policy": "shrug"}),
+            ("vp not bool", {"verification_participating": "yes"}),
+            ("vp degrade", {"verification_participating": True, "failure_policy": "degrade"}),
+            ("bad requires", {"requires": ["luck"]}),
+            ("duplicate requires", {"requires": ["goal", "goal"]}),
+            ("bad chain", {"chain": "alpha-main"}),
+            ("chain unknown", {"chain": ["ghost"]}),
+        ]
+        for label, overrides in cases:
+            with self.subTest(label=label):
+                self.fixture(entries=[self.entry(**overrides)])
+                self.assertEqual(self.check().returncode, 1)
+
+    def test_check_missing_field_and_duplicate_id(self) -> None:
+        entry = self.entry()
+        del entry["purpose"]
+        self.fixture(entries=[entry])
+        self.assertEqual(self.check().returncode, 1)
+        self.fixture(entries=[self.entry(), self.entry()])
+        self.assertEqual(self.check().returncode, 1)
+
+    def test_check_precedence_tie(self) -> None:
+        self.fixture(entries=[self.entry(), self.entry(id="alpha-two")])
+        done = self.check()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(b"precedence tie", done.stdout)
+
+    def test_check_cycle_and_depth(self) -> None:
+        self.fixture(entries=[self.entry(chain=["alpha-main"])])
+        done = self.check()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(b"cycle", done.stdout)
+        self.fixture(
+            entries=[
+                self.entry(),
+                self.entry(id="beta-main", subcommand="beta", chain=["alpha-main"]),
+            ],
+            max_depth=0,
+        )
+        done = self.check()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(b"chain depth", done.stdout)
+
+    def test_check_missing_superpowers_file_and_ambiguous_cursor(self) -> None:
+        self.fixture(entries=[self.entry(skills=["superpowers:sys"])])
+        (self.root / "superpowers" / "skills" / "sys" / "SKILL.md").unlink()
+        self.assertEqual(self.check().returncode, 1)
+        self.fixture(entries=[self.entry(skills=["cursor:helper"])])
+        self.write("plugins/other/skills/helper/SKILL.md", "---\nname: helper\n---\nbody\n")
+        done = self.check()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(b"ambiguous", done.stdout)
+
+    def test_check_without_tools_registry(self) -> None:
+        self.fixture()
+        (self.root / "omp-plugin" / "registry" / "tools.json").unlink()
+        done = self.check()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(b"tools.json", done.stdout)
+
+    # -- resolve --------------------------------------------------------------
+
+    def test_resolve(self) -> None:
+        self.fixture()
+        done = self.assert_same("resolve", "--subcommand", "alpha", "--repo", str(self.root))
+        self.assertEqual(done.returncode, 0)
+        payload = json.loads(done.stdout)
+        self.assertEqual([e["id"] for e in payload["entries"]], ["alpha-main"])
+        self.assertEqual(payload["skipped"][0]["id"], "alpha-low")
+        self.assert_same("resolve", "--subcommand", "alpha", "--point", "post-plan", "--repo", str(self.root))
+        self.assert_same("resolve", "--subcommand", "beta", "--repo", str(self.root))
+        done = self.assert_same("resolve", "--subcommand", "delta", "--repo", str(self.root))
+        self.assertEqual(json.loads(done.stdout)["entries"], [])
+
+    def test_resolve_bad_point(self) -> None:
+        self.fixture()
+        done = self.assert_same(
+            "resolve", "--subcommand", "alpha", "--point", "whenever", "--repo", str(self.root)
+        )
+        self.assertEqual(done.returncode, 2)
+
+    def test_resolve_invalid_manifest(self) -> None:
+        self.fixture(entries=[self.entry(skills=["superpowers:nope"])])
+        done = self.assert_same("resolve", "--subcommand", "alpha", "--repo", str(self.root))
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout, b"")
+
+    def test_resolve_no_manifest(self) -> None:
+        done = self.assert_same("resolve", "--subcommand", "alpha", "--repo", str(self.root))
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(json.loads(done.stdout)["entries"], [])
+
+    # -- run ------------------------------------------------------------------
+
+    def test_run_ok(self) -> None:
+        self.fixture()
+        done = self.assert_same("run", "--subcommand", "alpha", "--goal", "g", "--repo", str(self.root))
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.stderr, b"skill_chains: alpha -> alpha-main\n")
+        payload = json.loads(done.stdout)
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["entries"][0]["workbook_call"]["params"]["goal"], "g")
+
+    def test_run_missing_goal_and_phase(self) -> None:
+        self.fixture()
+        done = self.assert_same("run", "--subcommand", "alpha", "--repo", str(self.root))
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(json.loads(done.stdout)["status"], "usage_error")
+        done = self.assert_same("run", "--subcommand", "gamma", "--repo", str(self.root))
+        self.assertEqual(done.returncode, 2)
+
+    def test_run_phase(self) -> None:
+        self.fixture()
+        done = self.assert_same(
+            "run", "--subcommand", "gamma", "--phase", "2", "--repo", str(self.root)
+        )
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(json.loads(done.stdout)["phase"], 2)
+        done = self.assert_same(
+            "run", "--subcommand", "gamma", "--phase", "0", "--repo", str(self.root)
+        )
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(done.stdout, b"")
+
+    def test_run_with_goal_and_point(self) -> None:
+        self.fixture()
+        self.assert_same(
+            "run", "--subcommand", "alpha", "--goal", "ship it", "--point", "post-plan",
+            "--repo", str(self.root),
+        )
+        done = self.assert_same(
+            "run", "--subcommand", "alpha", "--goal", "g", "--point", "pre-discuss",
+            "--repo", str(self.root),
+        )
+        self.assertEqual(json.loads(done.stdout)["status"], "no_chain_for_subcommand")
+
+    def test_run_skill_failures(self) -> None:
+        # A cursor skill carries no iron_law, so requiring it fails the skill.
+        self.fixture(entries=[self.entry(skills=["cursor:helper"], expected_output=["iron_law"], requires=[])])
+        done = self.assert_same("run", "--subcommand", "alpha", "--repo", str(self.root))
+        self.assertEqual(done.returncode, 3)
+        self.assertEqual(json.loads(done.stdout)["status"], "skill_failed")
+        # The same failure gates when the entry participates in verification.
+        self.fixture(entries=[self.entry(
+            skills=["cursor:helper"], expected_output=["iron_law"], requires=[],
+            verification_participating=True,
+        )])
+        done = self.assert_same("run", "--subcommand", "alpha", "--repo", str(self.root))
+        self.assertEqual(done.returncode, 5)
+        self.assertEqual(json.loads(done.stdout)["status"], "verification_failed")
+        # And degrades to a partial run under the degrade policy.
+        self.fixture(entries=[self.entry(
+            skills=["cursor:helper"], expected_output=["iron_law"], requires=[],
+            failure_policy="degrade",
+        )])
+        done = self.assert_same("run", "--subcommand", "alpha", "--repo", str(self.root))
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(json.loads(done.stdout)["status"], "partial")
+
+    def test_run_workbook_failures(self) -> None:
+        self.fixture(entries=[self.entry(
+            workbook="plugins/pstack/skills/poteto-mode/playbooks/empty.md", requires=[],
+        )])
+        done = self.assert_same("run", "--subcommand", "alpha", "--repo", str(self.root))
+        self.assertEqual(done.returncode, 4)
+        self.assertEqual(json.loads(done.stdout)["status"], "workbook_failed")
+        self.fixture(entries=[self.entry(
+            workbook="plugins/pstack/skills/poteto-mode/playbooks/empty.md", requires=[],
+            verification_participating=True,
+        )])
+        done = self.assert_same("run", "--subcommand", "alpha", "--repo", str(self.root))
+        self.assertEqual(done.returncode, 5)
+
+    def test_run_chain_entries_run_first(self) -> None:
+        self.fixture(entries=[
+            self.entry(id="beta-main", subcommand="beta", skills=["cursor:helper"],
+                       workbook=None, expected_output=["name"], requires=[]),
+            self.entry(chain=["beta-main"]),
+        ])
+        done = self.assert_same("run", "--subcommand", "alpha", "--goal", "g", "--repo", str(self.root))
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(
+            [e["id"] for e in json.loads(done.stdout)["entries"]],
+            ["beta-main", "alpha-main"],
+        )
+        self.assertEqual(done.stderr, b"skill_chains: alpha -> beta-main, alpha-main\n")
+
+    def test_run_invalid_and_absent_manifest(self) -> None:
+        self.fixture(entries=[self.entry(chain=["alpha-main"])])
+        done = self.assert_same("run", "--subcommand", "alpha", "--goal", "g", "--repo", str(self.root))
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(json.loads(done.stdout)["status"], "invalid_manifest")
+        done = self.assert_same("run", "--subcommand", "alpha", "--repo", str(self.base / "empty"))
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(json.loads(done.stdout)["status"], "no_chains")
+
+    # -- usage ------------------------------------------------------------------
+
+    def test_usage(self) -> None:
+        self.fixture()
+        done = self.assert_same()
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(done.stdout, b"")
+        for args in (
+            ("resolve",),
+            ("resolve", "--subcommand"),
+            ("check", "--bogus"),
+            ("run", "--subcommand", "alpha", "--phase", "abc", "--repo", str(self.root)),
+            ("run", "--subcommand", "alpha", "--phase", "1.5", "--repo", str(self.root)),
+            ("--self-test=1",),
+            ("check", "extra"),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args).returncode, 2)
+
+    @unittest.skipUnless(OLDER_PYTHON, "Python 3.13 words an invalid choice differently")
+    def test_invalid_choice(self) -> None:
+        self.assertEqual(self.assert_same("chek").returncode, 2)
+
+    def test_help(self) -> None:
+        for args in (("-h",), ("--help",), ("check", "-h"), ("resolve", "-h"), ("run", "-h")):
+            with self.subTest(args=args):
+                done = self.assert_same(*args)
+                self.assertEqual(done.returncode, 0)
+                self.assertEqual(done.stderr, b"")
+
+
 if __name__ == "__main__":
     unittest.main()
