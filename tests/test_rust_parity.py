@@ -6126,9 +6126,7 @@ class RunnerParity(unittest.TestCase):
         import runner as runner_module
 
         self.registry = self.base / "registry.json"
-        self.registry.write_text(
-            json.dumps(runner_module._fixture_registry(), indent=2) + "\n", encoding="utf-8"
-        )
+        self.registry.write_text(json.dumps(runner_module._fixture_registry(), indent=2) + "\n", encoding="utf-8")
         (self.base / "no-plane").mkdir()
         for side in self.sides:
             repo = side / "repo"
@@ -6159,9 +6157,10 @@ class RunnerParity(unittest.TestCase):
 
     def held(self, side: Path) -> dict[str, tuple[int, bytes]]:
         return {
-            re.sub(
-                r"run-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}", "run-ID", str(path.relative_to(side))
-            ): (path.stat().st_mode, self.norm(path.read_bytes(), side))
+            re.sub(r"run-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}", "run-ID", str(path.relative_to(side))): (
+                path.stat().st_mode,
+                self.norm(path.read_bytes(), side),
+            )
             for path in sorted(side.rglob("*"))
             if path.is_file() and not path.is_symlink()
         }
@@ -6172,18 +6171,12 @@ class RunnerParity(unittest.TestCase):
         results = []
         for command, side in zip(self.commands(), self.sides):
             full = given[side] if given else [*command, *args]
-            results.append(
-                subprocess.run(full, cwd=side, capture_output=True, env=self.env())
-            )
+            results.append(subprocess.run(full, cwd=side, capture_output=True, env=self.env()))
         return results[0], results[1]
 
-    def assert_same(
-        self, *args: str, given: dict[Path, list[str]] | None = None
-    ) -> tuple[int, bytes]:
+    def assert_same(self, *args: str, given: dict[Path, list[str]] | None = None) -> tuple[int, bytes]:
         python, ported = self.run_both(list(args), given)
-        self.assertEqual(
-            ported.returncode, python.returncode, (args, ported.stderr, python.stderr)
-        )
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
         self.assertEqual(
             self.norm(ported.stdout, self.sides[1]),
             self.norm(python.stdout, self.sides[0]),
@@ -6198,9 +6191,7 @@ class RunnerParity(unittest.TestCase):
         return ported.returncode, ported.stdout
 
     def say(self, *args: str) -> tuple[int, bytes]:
-        return self.assert_same(
-            "--repo", "repo", "--registry", str(self.registry), *args
-        )
+        return self.assert_same("--repo", "repo", "--registry", str(self.registry), *args)
 
     def paired(self, steps: list) -> list[tuple[int, bytes]]:
         """Run one scenario on both sides, each with its own minted run id.
@@ -6246,12 +6237,8 @@ class RunnerParity(unittest.TestCase):
         python, ported = per_side
         for py, rs in zip(python, ported):
             self.assertEqual(rs.returncode, py.returncode, (rs.args, rs.stderr, py.stderr))
-            self.assertEqual(
-                self.norm(rs.stdout, self.sides[1]), self.norm(py.stdout, self.sides[0])
-            )
-            self.assertEqual(
-                self.norm(rs.stderr, self.sides[1]), self.norm(py.stderr, self.sides[0])
-            )
+            self.assertEqual(self.norm(rs.stdout, self.sides[1]), self.norm(py.stdout, self.sides[0]))
+            self.assertEqual(self.norm(rs.stderr, self.sides[1]), self.norm(py.stderr, self.sides[0]))
         self.assertEqual(self.held(self.sides[1]), self.held(self.sides[0]))
         return [(proc.returncode, proc.stdout) for proc in ported]
 
@@ -6328,13 +6315,9 @@ class RunnerParity(unittest.TestCase):
         before = (self.held(self.sides[0]), self.held(self.sides[1]))
         code, _ = self.say("dispatch", "--prompt", "please alpha fix this", "--dry-run")
         self.assertEqual(code, 0)
-        code, _ = self.say(
-            "dispatch", "--prompt", "write a haiku about autumn rain", "--dry-run", "--json"
-        )
+        code, _ = self.say("dispatch", "--prompt", "write a haiku about autumn rain", "--dry-run", "--json")
         self.assertEqual(code, 1)
-        code, _ = self.say(
-            "dispatch", "--prompt", "alpha fix and beta build together", "--dry-run"
-        )
+        code, _ = self.say("dispatch", "--prompt", "alpha fix and beta build together", "--dry-run")
         self.assertEqual(code, 3)
         self.assertEqual((self.held(self.sides[0]), self.held(self.sides[1])), before)
 
@@ -6356,9 +6339,7 @@ class RunnerParity(unittest.TestCase):
         code, _ = self.say("dispatch", "--prompt", "alpha_fix do it", "--json")
         self.assertEqual(code, 1)  # warned, routed on to the fallback
         before = (self.held(self.sides[0]), self.held(self.sides[1]))
-        code, out = self.say(
-            "dispatch", "--prompt", "alpha_fix do it", "--strict-first-token"
-        )
+        code, out = self.say("dispatch", "--prompt", "alpha_fix do it", "--strict-first-token")
         self.assertEqual(code, 2)
         self.assertIn(b"ERROR: first token 'alpha_fix'", out)
         self.assertEqual((self.held(self.sides[0]), self.held(self.sides[1])), before)
@@ -6391,9 +6372,7 @@ class RunnerParity(unittest.TestCase):
                     {
                         "leg": "plugins/pstack/skills/poteto-mode/playbooks/build.md",
                         "result": "fail",
-                        "checks": [
-                            {"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 0}}
-                        ],
+                        "checks": [{"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 0}}],
                     },
                     ["transition", "--run", "{id}", "--to", "done", "--verdict", "wrong-leg.json"],
                 ),
@@ -6420,9 +6399,7 @@ class RunnerParity(unittest.TestCase):
                 ["status", "--run", "{id}", "--json"],
             ]
         )
-        self.assertEqual(
-            [code for code, _ in results], [0, 0, 0, 3, 3, 3, 4, 3, 0]
-        )
+        self.assertEqual([code for code, _ in results], [0, 0, 0, 3, 3, 3, 4, 3, 0])
         self.assertIn(b"REFUSED: completion refused:", results[3][1])
         self.assertIn(b"verdict must be a JSON object", results[3][1])
         self.assertIn(b"evidence must be exactly one of", results[4][1])
@@ -6442,9 +6419,7 @@ class RunnerParity(unittest.TestCase):
                     {
                         "leg": "plugins/pstack/skills/poteto-mode/playbooks/build.md",
                         "result": "pass",
-                        "checks": [
-                            {"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 0}}
-                        ],
+                        "checks": [{"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 0}}],
                     },
                     ["transition", "--run", "{id}", "--to", "done", "--verdict", "cmd-verdict.json"],
                 ),
@@ -6466,9 +6441,7 @@ class RunnerParity(unittest.TestCase):
                 ["resume", "--run", "{id}", "--json"],
             ]
         )
-        self.assertEqual(
-            [code for code, _ in results], [0, 0, 0, 0, 0, 3, 0, 0, 0]
-        )
+        self.assertEqual([code for code, _ in results], [0, 0, 0, 0, 0, 3, 0, 0, 0])
         self.assertIn(b'"terminal": true', results[-1][1])
 
     def test_missing_and_invalid_runs(self) -> None:
@@ -6573,9 +6546,7 @@ class RunnerParity(unittest.TestCase):
                 {
                     "leg": self.PLAYBOOK,
                     "result": "pass",
-                    "checks": [
-                        {"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 0}}
-                    ],
+                    "checks": [{"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 0}}],
                 }
             ),
             encoding="utf-8",
@@ -6585,9 +6556,7 @@ class RunnerParity(unittest.TestCase):
         by_python = run(python, "resume", "--run", run_id, "--json")
         by_rust = run(rust, "resume", "--run", run_id, "--json")
         self.assertEqual(by_rust.returncode, by_python.returncode)
-        self.assertEqual(
-            self.norm(by_rust.stdout, shared), self.norm(by_python.stdout, shared)
-        )
+        self.assertEqual(self.norm(by_rust.stdout, shared), self.norm(by_python.stdout, shared))
         # And the other way: Rust dispatches, Python transitions and reads.
         made = run(rust, "dispatch", "--tool", "beta-build", "--json")
         self.assertEqual(made.returncode, 0, made.stderr)
@@ -6596,9 +6565,7 @@ class RunnerParity(unittest.TestCase):
         self.assertEqual(moved.returncode, 3, moved.stderr)
         by_python = run(python, "status", "--run", run_id, "--json")
         by_rust = run(rust, "status", "--run", run_id, "--json")
-        self.assertEqual(
-            self.norm(by_rust.stdout, shared), self.norm(by_python.stdout, shared)
-        )
+        self.assertEqual(self.norm(by_rust.stdout, shared), self.norm(by_python.stdout, shared))
 
 
 if __name__ == "__main__":
