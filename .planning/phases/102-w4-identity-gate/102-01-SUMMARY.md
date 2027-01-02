@@ -12,7 +12,7 @@ undeclared divergence?
 - Full parity corpus, `tests/test_rust_parity.py` under Python 3.12
   (the CI interpreter, ci.yml): **267 tests, OK (skipped=2)**.
 - Same corpus under the host's default Python 3.14.4: 267 tests,
-  20 failures, all inside seven classes. The decisive control: the
+  20 failures: 19 inside seven classes, plus the RunnerParity claim test accounted for separately below. The decisive control: the
   same seven classes under Python 3.12 pass in full (37 tests, OK),
   and the full 267-test corpus under 3.12 is OK above — so every
   3.14 failure is a function of the interpreter version, not of the
