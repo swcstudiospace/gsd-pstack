@@ -25,7 +25,7 @@ range of verdicts, and compares exit codes, output and records.
 ## Ported: subcommands (`gsd`)
 
 `gsd ai-spec-check`, `bench-claim-check`, `blast-radius-scan`, `capture-queue`, `cli-agent-lint`, `codebase-inventory`, `cursor-brief`, `docs-ingest-inventory`,
-`cursor-sdk-scan`, `dispatch-events`, `graphify-lite`, `handoff-packet`, `harness-drift`, `lifecycle-next`, `marketplace-inventory`, `merge-conflict-scan`, `milestone-close-check`, `new-plugin-pr-check`, `nyquist-gap-audit`, `orchestrate-plan-check`, `plan-import-check`, `planning-health`, `planning-stats`, `pr-tidy-check`, `progress-report`, `pstack-docs-check`, `ralph-milestone`, `review-gate`, `runner`, `skill-chains`, `sync-ledger`, `thread-store`, `verification-map-check`, `work-digest`, `workbook-select`, `workbook-sync`, `workflow-forensics` and `workflow-stack` behave as the scripts of the same names
+`cursor-sdk-scan`, `dispatch-events`, `fanout-dispatch`, `graphify-lite`, `handoff-packet`, `harness-drift`, `lifecycle-next`, `marketplace-inventory`, `merge-conflict-scan`, `milestone-close-check`, `new-plugin-pr-check`, `nyquist-gap-audit`, `orchestrate-plan-check`, `plan-import-check`, `planning-health`, `planning-stats`, `pr-tidy-check`, `progress-report`, `pstack-docs-check`, `ralph-milestone`, `review-gate`, `runner`, `skill-chains`, `sync-ledger`, `thread-store`, `verification-map-check`, `work-digest`, `workbook-select`, `workbook-sync`, `workflow-forensics` and `workflow-stack` behave as the scripts of the same names
 (`suite_route.py` for `workbook-select`) in `omp-plugin/scripts`: the same standard output byte for byte and the same exit codes. Their `--help` and error messages, on either stream, are worded differently,
 and `--self-test` exists only in the Python scripts, as do `--write-consolidation-map` of `planning-health`, `--log` of `workbook-select` and `apply --confirm-live --client` of `sync-ledger`. The two opt-in Substrate steps of `review-gate` are only in its script too. The registry still runs the scripts.
 
@@ -42,7 +42,7 @@ cargo build --release
 
 ## Not yet ported
 
-- `dispatch` (tool selection and routing), fanout, the flow and gate scripts, `core_app`.
+- `dispatch` (tool selection and routing), the flow and gate scripts, `core_app`.
 - The other `/gsd-poteto` subcommands (v23 phases 95 to 101).
 - Registry validation: `gsd-run` reads `omp-plugin/registry/tools.json` but does not validate it
   (`tool_registry.py` does, in CI).

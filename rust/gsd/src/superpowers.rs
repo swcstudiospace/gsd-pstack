@@ -20,6 +20,10 @@ pub(crate) struct Overlay {
     skills: BTreeSet<Text>,
     always: Vec<Text>,
     attach: BTreeMap<Text, Vec<Text>>,
+    pack: Text,
+    precedence: Vec<Text>,
+    /// Per-skill `(iron_law, directives)` for the skills the pack holds.
+    rows: BTreeMap<Text, (Option<Text>, Vec<Text>)>,
 }
 
 impl Overlay {
@@ -329,10 +333,127 @@ pub(crate) fn load(repo: &Path) -> Result<(Option<Overlay>, Vec<Text>), Refusal>
             .collect(),
         _ => BTreeMap::new(),
     };
+    let rows = match field(&data, "skills") {
+        Some(Loaded::Object(written)) => written
+            .iter()
+            .filter(|(name, _)| skills.contains(*name))
+            .map(|(name, row)| {
+                let iron = match field(row, "iron_law") {
+                    Some(Loaded::Str(value)) => Some(value.clone()),
+                    _ => None,
+                };
+                let directives = list(field(row, "directives"))
+                    .iter()
+                    .filter_map(|directive| text(Some(directive)).map(<[u32]>::to_vec))
+                    .collect();
+                (name.clone(), (iron, directives))
+            })
+            .collect(),
+        _ => BTreeMap::new(),
+    };
     let overlay = Overlay {
         skills,
         always: names(field(&data, "always")),
         attach,
+        pack: pack.to_vec(),
+        precedence: list(field(&data, "precedence"))
+            .iter()
+            .filter_map(|rule| text(Some(rule)).map(<[u32]>::to_vec))
+            .collect(),
+        rows,
     };
     Ok((Some(overlay), warnings))
+}
+
+/// A string as it is printed: surrogates stand in as U+FFFD.
+fn show(text: &[u32]) -> String {
+    text.iter()
+        .map(|&point| char::from_u32(point).unwrap_or('\u{fffd}'))
+        .collect()
+}
+
+/// The `---` frontmatter of a `SKILL.md`, as `superpowers_overlay._frontmatter` reads it.
+fn frontmatter(text: &str) -> BTreeMap<String, String> {
+    let mut lines = text.lines();
+    let Some(first) = lines.next() else {
+        return BTreeMap::new();
+    };
+    if first.trim() != "---" {
+        return BTreeMap::new();
+    }
+    let mut out = BTreeMap::new();
+    for line in lines {
+        if line.trim() == "---" {
+            break;
+        }
+        if let Some((key, value)) = line.split_once(':') {
+            let value = value.trim().trim_matches('"').trim_matches('\'');
+            out.insert(key.trim().to_owned(), value.to_owned());
+        }
+    }
+    out
+}
+
+/// `re.sub(r"^use when\s+", "", description, flags=re.I)`.
+fn use_when(description: &str) -> String {
+    let lowered = description.to_lowercase();
+    if let Some(rest) = lowered.strip_prefix("use when")
+        && rest.chars().next().is_some_and(char::is_whitespace)
+    {
+        return description[8..].trim_start().to_owned();
+    }
+    description.to_owned()
+}
+
+/// `superpowers_overlay.render`: the brief section for a tool; empty when nothing
+/// applies. A `SKILL.md` that can't be read says what Python's `OSError` says.
+pub(crate) fn render(repo: &Path, overlay: &Option<Overlay>, tool: &str) -> Result<String, String> {
+    let Some(overlay) = overlay else {
+        return Ok(String::new());
+    };
+    let names = overlay.skills_for(&points(tool));
+    if names.is_empty() {
+        return Ok(String::new());
+    }
+    let pack = show(&overlay.pack);
+    let mut lines: Vec<String> = vec![
+        "## Superpowers discipline".to_owned(),
+        String::new(),
+        format!("superpowers-applied: {tool}"),
+        String::new(),
+    ];
+    for rule in &overlay.precedence {
+        lines.push(format!("- {}", show(rule)));
+    }
+    for name in names {
+        let name_text = show(name);
+        let rel = format!("{pack}/skills/{name_text}/SKILL.md");
+        let path = below(repo, &points(&rel))
+            .map_err(|_| "a skill name can't be a file name".to_owned())?;
+        let text = pyread::read_text(&path).map_err(|said| show(&said))?;
+        let description = frontmatter(&text)
+            .get("description")
+            .cloned()
+            .unwrap_or_default();
+        let use_ = use_when(&description);
+        lines.push(String::new());
+        lines.push(format!("### {name_text}"));
+        lines.push(format!(
+            "Source: {rel} (read it in full when the step applies)"
+        ));
+        if !use_.is_empty() {
+            lines.push(format!("Use when: {use_}"));
+        }
+        if let Some((iron, directives)) = overlay.rows.get(name) {
+            if let Some(iron) = iron
+                && !iron.is_empty()
+            {
+                lines.push(format!("Iron law: {}", show(iron)));
+            }
+            for directive in directives {
+                lines.push(format!("- {}", show(directive)));
+            }
+        }
+    }
+    Ok(lines.join("\n") + "\n")
 }

@@ -1257,7 +1257,7 @@ pub struct Registry {
     doc: J,
 }
 
-fn load_registry(path: &Path) -> Outcome<Registry> {
+pub(crate) fn load_registry(path: &Path) -> Outcome<Registry> {
     match tool_registry::load(path) {
         Ok(_) => {}
         Err(tool_registry::Refusal::Said(message)) => {
@@ -1276,11 +1276,21 @@ fn load_registry(path: &Path) -> Outcome<Registry> {
 }
 
 impl Registry {
-    fn tools_j(&self) -> &[J] {
+    /// A registry built from a document already in hand, without the file
+    /// validation [`load_registry`] runs: the fan-out self-test's fixture
+    /// registry, which the script holds as an in-memory dict.
+    pub(crate) fn from_doc(doc: &J) -> Registry {
+        Registry {
+            loaded: to_loaded(doc),
+            doc: doc.clone(),
+        }
+    }
+
+    pub(crate) fn tools_j(&self) -> &[J] {
         self.doc.get("tools").and_then(J::as_array).unwrap_or(&[])
     }
 
-    fn tool_j(&self, name: &str) -> Option<&J> {
+    pub(crate) fn tool_j(&self, name: &str) -> Option<&J> {
         self.tools_j()
             .iter()
             .find(|tool| tool.get("name").and_then(J::as_str).as_deref() == Some(name))
@@ -1340,6 +1350,26 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// The selection's mode, as `selection["mode"]`.
+    pub(crate) fn mode(&self) -> &str {
+        &self.mode
+    }
+
+    /// The selected tool's name, as `selection["tool"]`.
+    pub(crate) fn tool_name(&self) -> Option<&str> {
+        self.tool.as_deref()
+    }
+
+    /// The selection's rationale, as `selection["rationale"]`.
+    pub(crate) fn rationale(&self) -> &str {
+        &self.rationale
+    }
+
+    /// The parked selection's candidates, as `selection["candidates"]`.
+    pub(crate) fn candidates(&self) -> Option<&[J]> {
+        self.candidates.as_deref()
+    }
+
     fn to_j(&self) -> J {
         let mut entries: Vec<(&str, J)> = vec![
             ("mode", J::text(&self.mode)),
