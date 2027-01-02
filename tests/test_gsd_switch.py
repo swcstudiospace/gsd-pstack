@@ -13,8 +13,6 @@ suite passes with and without a gsd binary present.
 from __future__ import annotations
 
 import importlib.util
-import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -57,9 +55,7 @@ class BindingValidation(unittest.TestCase):
 
     def test_no_contract_entry_point_is_bound(self) -> None:
         bound = [
-            t["name"]
-            for t in registry()["tools"]
-            if t["entry_point"]["type"] != "code" and "gsd" in t["entry_point"]
+            t["name"] for t in registry()["tools"] if t["entry_point"]["type"] != "code" and "gsd" in t["entry_point"]
         ]
         self.assertEqual(bound, [])
 
@@ -76,9 +72,7 @@ class BinaryCrossCheck(unittest.TestCase):
         binary = tool_registry.find_gsd_binary(ROOT)
         if binary is None:
             self.skipTest("no gsd build present; the canonical list is not cross-checked")
-        out = subprocess.run(
-            [str(binary), "--help"], capture_output=True, text=True, check=False
-        )
+        out = subprocess.run([str(binary), "--help"], capture_output=True, text=True, check=False)
         help_text = out.stdout + out.stderr
         if "subcommands:" not in help_text:
             out = subprocess.run([str(binary)], capture_output=True, text=True, check=False)
@@ -138,9 +132,7 @@ class ResolutionMatrix(unittest.TestCase):
         self.assertEqual(self.resolve(switch=self.switched, system="Linux", machine="aarch64")["via"], "python")
 
     def test_no_switch_data_switches_nothing(self) -> None:
-        resolved = tool_registry.resolve_entry_point(
-            self.tool, self.repo, env={}, system="Linux", machine="x86_64"
-        )
+        resolved = tool_registry.resolve_entry_point(self.tool, self.repo, env={}, system="Linux", machine="x86_64")
         self.assertEqual(resolved["via"], "python")
 
     def test_gsd_bin_env_names_the_binary(self) -> None:

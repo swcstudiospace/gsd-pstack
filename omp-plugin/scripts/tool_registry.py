@@ -648,8 +648,10 @@ def self_test() -> int:
         binary.write_text("#!/bin/sh\n", encoding="utf-8")
         binary.chmod(0o755)
         resolved = resolve_entry_point(tool, repo, switch=switched, env={}, system="Linux", machine="x86_64")
-        check(resolved["via"] == "gsd" and resolved["command"] == [str(binary), "harness-drift"],
-              "switched port with binary resolves to gsd")
+        check(
+            resolved["via"] == "gsd" and resolved["command"] == [str(binary), "harness-drift"],
+            "switched port with binary resolves to gsd",
+        )
         resolved = resolve_entry_point(tool, repo, switch=unswitched, env={}, system="Linux", machine="x86_64")
         check(resolved["via"] == "python", "unswitched port stays on python")
         resolved = resolve_entry_point(tool, repo, switch=switched, env={}, system="Darwin", machine="arm64")
