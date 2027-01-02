@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- W4 behavioural-identity gate (phase 102): the full Rust parity corpus verified against the Python baseline: byte-identical on Python 3.12, and on 3.11 modulo the declared error-wording class (see the phase 102 record for the conditional verdict), and `tests/test_rust_parity.py` now pins the REG-18 disposition — conflicting-content reuse of an event_id resolves to the lexicographically smallest canonical event, order-independent, in both implementations.
+
 - Deterministic code-quality gate rules for safe deserialization (`unsafe-deserialization`, `unsafe-yaml-load`) and temp-file creation (`insecure-tempfile`), with self-test seeds and tests. Star imports use hardcoded `__all__` tables without importing scanned code, `_pickle` spellings are covered, and conditional/container aliases plus nested defaults after outer-scope imports are resolved without quadratic replay on large files.
 - A finished Core run can report one `tool.receipt` to Substrate (tool `gsd_<subcommand>`, outcome, duration, and a digest and key names of the dispatch inputs, never their values). Off unless `SUBSTRATE_CAPTURE_TOOLS=on`; it never changes the run. See `docs/core/SUBSTRATE-CLIENT.md`.
 - `gsd fanout-dispatch` in Rust: the same binding plan, recorded dispatch, workbook-bound worker briefs and evidence-gated join as `fanout_dispatch.py`, `--self-test` included, compared by `tests/test_rust_parity.py`. It binds the ported runner, skill-chains, dispatch-events, fsio, tool-registry and superpowers modules. The registry still runs the script.
