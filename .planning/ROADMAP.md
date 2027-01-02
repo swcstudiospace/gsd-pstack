@@ -910,6 +910,7 @@ Progress:
 - [x] Phase 100: The four that start other programs (Rust, programme W3)
 - [x] Phase 101: Switch callers to gsd (Rust, programme W5, 2027-01-03) — all 37 ports bound and switched on measured timings; see `.planning/phases/101-rattle-switch-over/`
 - [x] Phase 102: W4 behavioural-identity gate (programme W4, 2027-01-03) — full-corpus identity clean on Python 3.11/3.12; see `.planning/phases/102-w4-identity-gate/`
+- [x] Phase 103: W6 divergence verification + W7 close-out (programme W6/W7, 2027-01-03) — deployed-path divergence matrix verified (run_replay self-test 11/11 at 72bd5bb0); re-inventory empty-or-classified; v23 programme waves W1-W7 all landed; see `.planning/phases/103-w7-closeout/`
 
 ### Phase 94: Rattle foundation and the first port
 
