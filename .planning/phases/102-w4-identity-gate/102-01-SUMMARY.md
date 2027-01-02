@@ -32,13 +32,31 @@ undeclared divergence?
   `gsd` follows Python 3.11 and 3.12 where Python versions differ,
   including "on a tree they aren't allowed to look into, where newer
   versions may report without it". No undeclared divergence was
-  found. (One further 3.14 failure beyond the 19 itemised in the
-  seven classes was not reproduced in any per-class rerun; the
-  seven-class 3.12 control and the full-corpus 3.12 OK bound it to
-  the same version class.)
+  found.
+
+  The 20th failure in both 3.14 full runs (itemised on the second
+  run, 268 tests at the gate head) is
+  `RunnerParity.test_dispatch_claim_refusal_and_release` — not a
+  version difference and not a port difference: one side's record
+  reads `blocked`, the other `selected`, the twin-tree key collision
+  PR #350's disposition already records for this test ("fails
+  identically in a Python-vs-Python control run"). It passed in
+  this gate's full 3.12 run. The 3.14 accounting now closes:
+  19 version-class failures + this one pre-recorded test-harness
+  collision = 20.
 - Kernel parity (`tests/test_kernel_parity.py`, GSD_RUN=gsd-run,
   CONTINUUM_MIRROR=0): 13 tests, OK (skipped=1: the Rattle-binary
   section, GSD_KERNEL not built in this scratch).
+- Python 3.11 control (3.11.15, the CI floor interpreter): the eight
+  classes above plus DispatchEventsParity — 47 tests, 45 pass. The
+  two failures are both subtests of
+  `DispatchEventsParity.test_usage_errors`: argparse's invalid-choice
+  message quotes the choices on 3.11 (`'show', 'emit'`) where the
+  port, following 3.12, does not — inside the divergence
+  rust/README.md already declares for the ported subcommands
+  ("Their --help and error messages, on either stream, are worded
+  differently"). So byte-identity is claimed exactly for 3.12;
+  on 3.11 it holds modulo that declared wording class.
 - Rattle parity (`tests/test_rattle_parity.py`, GSD_TOOLS=gsd):
   15 tests, OK.
 - Conformance corpus against the Python baseline
@@ -72,18 +90,29 @@ under comparison.
 
 With the continuum mirror enabled (the default since the adapter
 landed), `runner.py` invocations from the test surfaces block on the
-live ledger path (continuum_bridge.mjs -> bendsql -> Databend):
-test_kernel_parity hung on it for over 30 minutes under load, and
-the conformance harness likewise. With CONTINUUM_MIRROR=0 both run
-in minutes. The mirror's failure path is documented as never raising
-into the runner, but a *hanging* plane is not a failing one — the
-adapter records refusals and failures, not stalls. W5's consumer
+live ledger path (continuum_bridge.mjs -> bendsql -> Databend).
+Precisely: the mirror-on conformance run DID complete (exit 0,
+28 PASS / 0 FAIL / 2 NOT-RUN) but took most of its 1800 s timeout
+window, against ~2 minutes with the mirror off; the mirror-on
+kernel-parity run was still incomplete after 35 minutes
+(a handful of progress markers in that window) and was stopped, against
+60 s with the mirror off. The default configuration therefore
+completes, but at ledger-path latency, not test-surface latency.
+The mirror's failure path is documented as never raising into the
+runner, but a *hanging* plane is not a failing one — the adapter
+records refusals and failures, not stalls. W5's consumer
 verification should disposition this.
 
 ## Verdict
 
-Full-corpus identity is clean on the supported Python versions
-(3.11/3.12): every remaining difference is a divergence already
-declared in rust/README.md. The registry still runs the Python
-scripts; switch-over is phase 101 / programme W5 territory, not
-this gate.
+Conditional, exactly as evidenced above: full-corpus identity is
+clean on Python 3.12 (267/267 parity tests, kernel parity,
+rattle parity, conformance corpus at its W2 shape); on Python 3.11
+it holds modulo the one declared error-wording class itemised in
+the 3.11 control; on the host's Python 3.14 every difference is
+either that same declared class (interpreter-version wording and
+unreadable-tree behaviour, 19 failures) or the pre-recorded
+RunnerParity twin-tree collision (1). No undeclared behavioural
+divergence between the Python surfaces and their Rust twins was
+found. The registry still runs the Python scripts; switch-over
+is phase 101 / programme W5 territory, not this gate.

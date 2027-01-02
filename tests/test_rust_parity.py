@@ -5114,9 +5114,9 @@ class DispatchEventsParity(unittest.TestCase):
             code, out = self.say("show", run)
             self.assertEqual(code, 0)
             # The winner is the same unit in both orders: u-a's canonical
-            # form sorts before u-b's. Assert the whole reduced model,
-            # not substrings: exactly one unit survives, it is u-a, and
-            # the losing line is counted as a duplicate.
+            # form sorts before u-b's. Assert the reduced model's
+            # decisive fields, not substrings: exactly one unit survives,
+            # it is u-a, and the losing line is counted as a duplicate.
             model = json.loads(out)
             self.assertEqual(model["duplicates"], 1, run)
             self.assertEqual(model["events_seen"], 2, run)
