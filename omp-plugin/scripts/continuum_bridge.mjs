@@ -33,6 +33,11 @@
  *   CONTINUUM_NATS_URL       (nats://127.0.0.1:4422, used by the publisher)
  *   CONTINUUM_NATS_CONF      (/etc/omega-plane-nats/nats-server.conf)
  *   CONTINUUM_LEDGER_DB      (kanbanos_bridge)
+ *   CONTINUUM_DATABEND_HOST  (127.0.0.1)
+ *   CONTINUUM_DATABEND_PORT  (8000, the canonical Nomad cosmo-databend
+ *                            HTTP port; the legacy 18000 loopback
+ *                            address was retired when the instance
+ *                            moved behind the tailnet shim)
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -49,7 +54,9 @@ const { phaseStateMachine, KERNEL_VERSION, PHASE_MACHINE_VERSION } = await impor
 const BENDSQL = process.env.CONTINUUM_BENDSQL || `${HOME}/src/wave3/continuum-tools/bendsql`;
 const PASS_FILE = process.env.CONTINUUM_PASS_FILE || `${HOME}/.continuum/databend-omega.pass`;
 const PW = readFileSync(PASS_FILE, 'utf8').trim();
-const DSN = `databend://omega_prime:${encodeURIComponent(PW)}@127.0.0.1:18000/default?sslmode=disable`;
+const DB_HOST = process.env.CONTINUUM_DATABEND_HOST || '127.0.0.1';
+const DB_PORT = process.env.CONTINUUM_DATABEND_PORT || '8000';
+const DSN = `databend://omega_prime:${encodeURIComponent(PW)}@${DB_HOST}:${DB_PORT}/default?sslmode=disable`;
 const DB = process.env.CONTINUUM_LEDGER_DB || 'kanbanos_bridge';
 const PY = process.env.CONTINUUM_PYTHON || `${HOME}/src/wave3/continuum-tools/.venv/bin/python`;
 const PUBLISH = process.env.CONTINUUM_PUBLISH_PY || `${HERE}/continuum_publish.py`;

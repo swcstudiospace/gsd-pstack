@@ -19,6 +19,17 @@ task that covers the leg), its termination condition, its failure
 behaviour, its coverage status, its entry point, and the Core-owned
 state directory (.gsd/<name>) its run records live under.
 
+A code entry point may also carry a `gsd` binding: the name of the
+Rust port of the same tool in the `gsd` binary (rust/gsd). The
+binding is the tool's own name — the ports are the scripts of the
+same names. `resolve_entry_point` turns a record into the command a
+caller runs: the `gsd` port where the switch data
+(omp-plugin/registry/gsd-switch.json) records it measured faster
+than the Python script on this host class, the binary is present,
+and the platform is x86-64 Linux; the Python script everywhere else
+(phase 101: Python stays as the fallback, and a port that is not
+faster is not switched over).
+
 Standard library only, like the rest of the Core tooling. Exit codes:
 0 ok, 1 validation/selection failure, 2 usage error.
 """
@@ -27,6 +38,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import platform
 import re
 import sys
 import tempfile
@@ -39,6 +52,56 @@ NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 KINDS = ("gsd", "swarm", "task")
 COVERAGES = ("covered", "ww-task", "host-conditional", "refuse-when-absent")
 ENTRY_TYPES = ("code", "contract")
+
+# The subcommands of the Rust `gsd` binary (rust/gsd/src/main.rs HELP
+# list). A registry `gsd` binding must name one of these. Kept in step
+# with the binary by tests/test_gsd_switch.py, which reads the list
+# back out of the binary's own help when a build is present.
+GSD_SUBCOMMANDS = (
+    "ai-spec-check",
+    "bench-claim-check",
+    "blast-radius-scan",
+    "capture-queue",
+    "cli-agent-lint",
+    "codebase-inventory",
+    "cursor-brief",
+    "cursor-sdk-scan",
+    "dispatch-events",
+    "docs-ingest-inventory",
+    "fanout-dispatch",
+    "graphify-lite",
+    "handoff-packet",
+    "harness-drift",
+    "lifecycle-next",
+    "marketplace-inventory",
+    "merge-conflict-scan",
+    "milestone-close-check",
+    "new-plugin-pr-check",
+    "nyquist-gap-audit",
+    "orchestrate-plan-check",
+    "plan-import-check",
+    "planning-health",
+    "planning-stats",
+    "poteto-explain",
+    "pr-tidy-check",
+    "progress-report",
+    "pstack-docs-check",
+    "ralph-milestone",
+    "review-gate",
+    "runner",
+    "skill-chains",
+    "sync-ledger",
+    "thread-store",
+    "verification-map-check",
+    "work-digest",
+    "workbook-select",
+    "workbook-sync",
+    "workflow-forensics",
+    "workflow-stack",
+)
+
+SWITCH_REL = Path("omp-plugin/registry/gsd-switch.json")
+GSD_BIN_REL = Path("rust/target/release/gsd")
 
 # JSON-Schema-shaped contract for one tool record. The validator below
 # is hand-rolled (stdlib only) but driven by this data so the schema is
@@ -100,6 +163,7 @@ TOOL_SCHEMA = {
             "properties": {
                 "type": {"type": "string", "enum": list(ENTRY_TYPES)},
                 "ref": {"type": "string", "minLength": 1},
+                "gsd": {"type": "string", "pattern": NAME_RE.pattern},
             },
         },
         "state_dir": {"type": "string", "minLength": 1},
@@ -301,6 +365,17 @@ def validate_registry(data: object) -> list[str]:
             file_part = ref.split("#", 1)[0]
             if not file_part:
                 errors.append(f"{label}: entry_point.ref {ref!r} has an anchor but no file")
+        if "gsd" in entry_point:
+            gsd = entry_point.get("gsd")
+            if entry_point.get("type") != "code":
+                errors.append(f"{label}: entry_point.gsd {gsd!r} is on a non-code entry point")
+            elif gsd not in GSD_SUBCOMMANDS:
+                errors.append(f"{label}: entry_point.gsd {gsd!r} is not a gsd subcommand")
+            elif gsd != name:
+                errors.append(
+                    f"{label}: entry_point.gsd {gsd!r} must be the tool's own name "
+                    f"({name!r}); the ports are the scripts of the same names"
+                )
     for family in sorted(set(families) - used_families):
         errors.append(f"cue_namespace.families.{family}: not allocated to any cue")
     return errors
@@ -336,6 +411,80 @@ def tool_by_suite_entry(registry: dict[str, Any], suite_entry: str) -> dict[str,
         if tool.get("suite_entry") == suite_entry:
             return tool
     return None
+
+
+def load_switch_data(path: Path) -> dict[str, Any]:
+    """Load the phase-101 switch data; a missing file means nothing is
+    switched over (the Python scripts run everywhere). A malformed file
+    raises ValueError: a switch decision nobody can read must not
+    silently change what callers run."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        raise ValueError(f"switch data unreadable: {path}: {exc}") from exc
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"switch data is not valid JSON: {path}: {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("entries", {}), dict):
+        raise ValueError(f"switch data has no entries object: {path}")
+    return data
+
+
+def find_gsd_binary(repo: Path, env: Mapping[str, str] | None = None) -> Path | None:
+    """The gsd binary to run, or None. GSD_BIN names it explicitly;
+    otherwise the release build of the checkout whose registry this is.
+    A named-but-absent binary is absent: callers fall back to Python."""
+    env = os.environ if env is None else env
+    named = env.get("GSD_BIN")
+    candidates = [Path(named)] if named else [repo / GSD_BIN_REL]
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def resolve_entry_point(
+    tool: dict[str, Any],
+    repo: Path,
+    switch: dict[str, Any] | None = None,
+    env: Mapping[str, str] | None = None,
+    system: str | None = None,
+    machine: str | None = None,
+) -> dict[str, Any]:
+    """The command a caller runs for one tool record.
+
+    Returns the record's entry point plus `via` ("gsd" or "python") and
+    `command` (argv prefix, arguments appended by the caller). The gsd
+    port is chosen only when every phase-101 condition holds: the record
+    carries a binding, the platform is x86-64 Linux (the Rust ports
+    target it; elsewhere Python is the fallback), a binary is present,
+    and the switch data records the port as switched — which the timing
+    run only sets where the port measured faster than the script.
+    """
+    entry_point = dict(tool["entry_point"])
+    ref = entry_point["ref"]
+    resolved = {**entry_point, "via": "python", "command": ["python3", ref]}
+    sub = entry_point.get("gsd")
+    if not isinstance(sub, str):
+        return resolved
+    system = platform.system() if system is None else system
+    machine = platform.machine() if machine is None else machine
+    if system != "Linux" or machine not in ("x86_64", "AMD64"):
+        return resolved
+    if switch is None:
+        switch = load_switch_data(repo / SWITCH_REL)
+    entry = (switch.get("entries") or {}).get(sub)
+    if not isinstance(entry, dict) or entry.get("switched") is not True:
+        return resolved
+    binary = find_gsd_binary(repo, env)
+    if binary is None:
+        return resolved
+    resolved["via"] = "gsd"
+    resolved["command"] = [str(binary), sub]
+    return resolved
 
 
 def _fixture_registry() -> dict[str, Any]:
@@ -463,6 +612,53 @@ def self_test() -> int:
     bad["cue_namespace"]["families"]["capability"]["weights"] = [2, 9]
     check(any("unique integers in 2..5" in e for e in validate_registry(bad)), "bad family weights rejected")
 
+    bad = json.loads(json.dumps(good))
+    bad["tools"][0]["entry_point"]["gsd"] = "alpha-tool"
+    check(any("non-code" in e for e in validate_registry(bad)), "gsd binding on a contract entry rejected")
+
+    bad = json.loads(json.dumps(good))
+    bad["tools"][0]["entry_point"] = {"type": "code", "ref": "omp-plugin/scripts/alpha_tool.py", "gsd": "nope"}
+    check(any("not a gsd subcommand" in e for e in validate_registry(bad)), "unknown gsd subcommand rejected")
+
+    bad = json.loads(json.dumps(good))
+    bad["tools"][0]["entry_point"] = {
+        "type": "code",
+        "ref": "omp-plugin/scripts/alpha_tool.py",
+        "gsd": "harness-drift",
+    }
+    check(any("own name" in e for e in validate_registry(bad)), "gsd binding must be the tool's own name")
+
+    good_gsd = json.loads(json.dumps(good))
+    good_gsd["tools"][0]["name"] = "harness-drift"
+    good_gsd["tools"][0]["state_dir"] = ".gsd/harness-drift"
+    good_gsd["tools"][0]["entry_point"] = {
+        "type": "code",
+        "ref": "omp-plugin/scripts/harness_drift.py",
+        "gsd": "harness-drift",
+    }
+    check(validate_registry(good_gsd) == [], "gsd-bound code entry validates")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        tool = good_gsd["tools"][0]
+        switched = {"entries": {"harness-drift": {"switched": True}}}
+        unswitched = {"entries": {"harness-drift": {"switched": False}}}
+        binary = repo / GSD_BIN_REL
+        binary.parent.mkdir(parents=True)
+        binary.write_text("#!/bin/sh\n", encoding="utf-8")
+        binary.chmod(0o755)
+        resolved = resolve_entry_point(tool, repo, switch=switched, env={}, system="Linux", machine="x86_64")
+        check(resolved["via"] == "gsd" and resolved["command"] == [str(binary), "harness-drift"],
+              "switched port with binary resolves to gsd")
+        resolved = resolve_entry_point(tool, repo, switch=unswitched, env={}, system="Linux", machine="x86_64")
+        check(resolved["via"] == "python", "unswitched port stays on python")
+        resolved = resolve_entry_point(tool, repo, switch=switched, env={}, system="Darwin", machine="arm64")
+        check(resolved["via"] == "python", "non-x86-64-linux host falls back to python")
+        binary.unlink()
+        resolved = resolve_entry_point(tool, repo, switch=switched, env={}, system="Linux", machine="x86_64")
+        check(resolved["via"] == "python", "missing binary falls back to python")
+        check(load_switch_data(repo / SWITCH_REL) == {}, "missing switch data switches nothing")
+
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "tools.json"
         path.write_text(json.dumps(good), encoding="utf-8")
@@ -496,6 +692,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--validate", action="store_true", help="validate and report")
     parser.add_argument("--name", default=None, help="print one tool record as JSON")
+    parser.add_argument(
+        "--resolve",
+        default=None,
+        help="print one tool record with its entry point resolved to the command a caller runs",
+    )
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
 
@@ -513,6 +714,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"no tool named {args.name!r} in {path}")
             return 1
         print(json.dumps(tool, indent=2))
+        return 0
+    if args.resolve:
+        tool = tools_by_name(registry).get(args.resolve)
+        if tool is None:
+            print(f"no tool named {args.resolve!r} in {path}")
+            return 1
+        record = json.loads(json.dumps(tool))
+        record["entry_point"] = resolve_entry_point(record, args.repo)
+        print(json.dumps(record, indent=2))
         return 0
     print(f"OK: registry valid ({len(registry['tools'])} tools) at {path}")
     for tool in registry["tools"]:

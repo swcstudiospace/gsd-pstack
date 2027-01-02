@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Phase 101 switch-over tests: registry gsd bindings + resolution.
+
+Covers the registry side of the switch (validation of the `gsd`
+binding, the fallback matrix of `resolve_entry_point`, and the
+cross-check between tools.json, the canonical subcommand list and —
+when a build is present — the binary's own help). The behavioural
+identity of the ports themselves is the parity corpus's job
+(test_rust_parity.py / test_rattle_parity.py); this file proves the
+suite passes with and without a gsd binary present.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+SCRIPTS = ROOT / "omp-plugin" / "scripts"
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+tool_registry = _load("gsd_switch_tool_registry", SCRIPTS / "tool_registry.py")
+
+
+def registry() -> dict:
+    return tool_registry.load_registry(ROOT / "omp-plugin" / "registry" / "tools.json")
+
+
+def code_tools() -> list[dict]:
+    return [t for t in registry()["tools"] if t["entry_point"]["type"] == "code"]
+
+
+class BindingValidation(unittest.TestCase):
+    def test_every_code_entry_point_is_bound(self) -> None:
+        unbound = [t["name"] for t in code_tools() if "gsd" not in t["entry_point"]]
+        self.assertEqual(unbound, [])
+
+    def test_binding_is_the_tools_own_name(self) -> None:
+        for tool in code_tools():
+            self.assertEqual(tool["entry_point"]["gsd"], tool["name"])
+
+    def test_no_contract_entry_point_is_bound(self) -> None:
+        bound = [
+            t["name"]
+            for t in registry()["tools"]
+            if t["entry_point"]["type"] != "code" and "gsd" in t["entry_point"]
+        ]
+        self.assertEqual(bound, [])
+
+    def test_bindings_are_known_subcommands(self) -> None:
+        for tool in code_tools():
+            self.assertIn(tool["entry_point"]["gsd"], tool_registry.GSD_SUBCOMMANDS)
+
+    def test_registry_validates(self) -> None:
+        self.assertEqual(tool_registry.validate_registry(registry()), [])
+
+
+class BinaryCrossCheck(unittest.TestCase):
+    def test_subcommand_list_matches_binary_help(self) -> None:
+        binary = tool_registry.find_gsd_binary(ROOT)
+        if binary is None:
+            self.skipTest("no gsd build present; the canonical list is not cross-checked")
+        out = subprocess.run(
+            [str(binary), "--help"], capture_output=True, text=True, check=False
+        )
+        help_text = out.stdout + out.stderr
+        if "subcommands:" not in help_text:
+            out = subprocess.run([str(binary)], capture_output=True, text=True, check=False)
+            help_text = out.stdout + out.stderr
+        listed = set()
+        in_list = False
+        for line in help_text.splitlines():
+            if line.strip() == "subcommands:":
+                in_list = True
+                continue
+            if in_list:
+                parts = line.split()
+                if len(parts) >= 2 and line.startswith("  "):
+                    listed.add(parts[0])
+                elif line.strip():
+                    in_list = False
+        self.assertEqual(listed, set(tool_registry.GSD_SUBCOMMANDS))
+
+
+class ResolutionMatrix(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tool = next(t for t in code_tools() if t["name"] == "harness-drift")
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        self.binary = self.repo / tool_registry.GSD_BIN_REL
+        self.binary.parent.mkdir(parents=True)
+        self.binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        self.binary.chmod(0o755)
+        self.switched = {"entries": {"harness-drift": {"switched": True, "python_ms": 120, "gsd_ms": 12}}}
+        self.unswitched = {"entries": {"harness-drift": {"switched": False, "python_ms": 90, "gsd_ms": 120}}}
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def resolve(self, **kw):
+        kw.setdefault("env", {})
+        kw.setdefault("system", "Linux")
+        kw.setdefault("machine", "x86_64")
+        return tool_registry.resolve_entry_point(self.tool, self.repo, **kw)
+
+    def test_switched_with_binary_resolves_to_gsd(self) -> None:
+        resolved = self.resolve(switch=self.switched)
+        self.assertEqual(resolved["via"], "gsd")
+        self.assertEqual(resolved["command"], [str(self.binary), "harness-drift"])
+
+    def test_unswitched_stays_python(self) -> None:
+        resolved = self.resolve(switch=self.unswitched)
+        self.assertEqual(resolved["via"], "python")
+        self.assertEqual(resolved["command"], ["python3", "omp-plugin/scripts/harness_drift.py"])
+
+    def test_missing_binary_falls_back(self) -> None:
+        self.binary.unlink()
+        self.assertEqual(self.resolve(switch=self.switched)["via"], "python")
+
+    def test_other_platforms_fall_back(self) -> None:
+        self.assertEqual(self.resolve(switch=self.switched, system="Darwin", machine="arm64")["via"], "python")
+        self.assertEqual(self.resolve(switch=self.switched, system="Linux", machine="aarch64")["via"], "python")
+
+    def test_no_switch_data_switches_nothing(self) -> None:
+        resolved = tool_registry.resolve_entry_point(
+            self.tool, self.repo, env={}, system="Linux", machine="x86_64"
+        )
+        self.assertEqual(resolved["via"], "python")
+
+    def test_gsd_bin_env_names_the_binary(self) -> None:
+        elsewhere = self.repo / "elsewhere-gsd"
+        elsewhere.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        elsewhere.chmod(0o755)
+        resolved = self.resolve(switch=self.switched, env={"GSD_BIN": str(elsewhere)})
+        self.assertEqual(resolved["command"], [str(elsewhere), "harness-drift"])
+        resolved = self.resolve(switch=self.switched, env={"GSD_BIN": str(self.repo / "absent")})
+        self.assertEqual(resolved["via"], "python")
+
+    def test_unbound_tool_always_python(self) -> None:
+        contract = next(t for t in registry()["tools"] if t["entry_point"]["type"] == "contract")
+        resolved = tool_registry.resolve_entry_point(
+            contract, self.repo, switch=self.switched, env={}, system="Linux", machine="x86_64"
+        )
+        self.assertEqual(resolved["via"], "python")
+
+
+class SwitchData(unittest.TestCase):
+    def test_committed_switch_data_is_well_formed(self) -> None:
+        data = tool_registry.load_switch_data(ROOT / tool_registry.SWITCH_REL)
+        self.assertIn("entries", data)
+        known = set(tool_registry.GSD_SUBCOMMANDS)
+        for name, entry in data["entries"].items():
+            self.assertIn(name, known)
+            self.assertIsInstance(entry["switched"], bool)
+            if entry["switched"]:
+                self.assertLess(entry["gsd_ms"], entry["python_ms"])
+
+
+class SuiteWithoutBinary(unittest.TestCase):
+    def test_resolution_falls_back_for_every_tool(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for tool in registry()["tools"]:
+                resolved = tool_registry.resolve_entry_point(
+                    tool, repo, switch={"entries": {}}, env={}, system="Linux", machine="x86_64"
+                )
+                self.assertEqual(resolved["via"], "python", tool["name"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -62,3 +62,27 @@ sys.exit(0 if sys.prefix == sys.base_prefix and os.path.isfile(marker) else 1)
     echo "warning: python3/pip not available; skipping dependency install (${manual})" >&2
   fi
 fi
+
+# Build the Rust `gsd` binary (phase 101 switch-over). The registry
+# resolves a tool to its gsd port only where the switch data records the
+# port measured faster, a binary is present, and the platform is x86-64
+# Linux; everywhere else callers keep running the Python scripts, so a
+# skipped or failed build changes nothing. Fail-soft like the steps
+# above: warn and continue.
+if [ "$(uname -s)" = "Linux" ] && { [ "$(uname -m)" = "x86_64" ] || [ "$(uname -m)" = "AMD64" ]; }; then
+  cargo_bin="cargo"
+  if ! command -v cargo >/dev/null 2>&1 && [ -x "${HOME}/.cargo/bin/cargo" ]; then
+    cargo_bin="${HOME}/.cargo/bin/cargo"
+  fi
+  if command -v "${cargo_bin}" >/dev/null 2>&1; then
+    if (cd "${REPO_ROOT}/rust" && "${cargo_bin}" build --release); then
+      echo "gsd built: ${REPO_ROOT}/rust/target/release/gsd"
+    else
+      echo "warning: gsd build failed; callers keep using the Python scripts" >&2
+    fi
+  else
+    echo "warning: cargo not available; skipping gsd build (Python scripts remain the callers' path)" >&2
+  fi
+else
+  echo "gsd targets x86-64 Linux; on this platform callers keep using the Python scripts"
+fi

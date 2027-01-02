@@ -31,6 +31,6 @@ Acceptance
 
 ## Sub-issues
 
-- [ ] Registry and caller switch with fallback
-- [ ] Install step for the binary
-- [ ] Publish measured timings
+- [x] Registry and caller switch with fallback
+- [x] Install step for the binary
+- [x] Publish measured timings
