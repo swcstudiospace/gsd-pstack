@@ -6695,11 +6695,7 @@ class FanoutDispatchParity(unittest.TestCase):
         # Two fanouts in one scenario normalise to the same keys (event
         # logs, same-tool run records): suffix the repeats in creation
         # order, which is the same on both sides.
-        entries = [
-            (key(path), path)
-            for path in sorted(side.rglob("*"))
-            if path.is_file() and not path.is_symlink()
-        ]
+        entries = [(key(path), path) for path in sorted(side.rglob("*")) if path.is_file() and not path.is_symlink()]
         entries.sort(key=lambda item: (item[0], item[1].stat().st_mtime_ns))
         out: dict[str, tuple[int, bytes]] = {}
         seen: dict[str, int] = {}
@@ -6759,11 +6755,7 @@ class FanoutDispatchParity(unittest.TestCase):
                 args: list[str]
                 if step and step[0] == "write":
                     _, name, value, args = step
-                    text = (
-                        json.dumps(value, indent=2) + "\n"
-                        if isinstance(value, (dict, list))
-                        else value
-                    )
+                    text = json.dumps(value, indent=2) + "\n" if isinstance(value, (dict, list)) else value
                     (side / name).write_text(text.replace("{fid}", fanout_id or ""), encoding="utf-8")
                     if not args:
                         results.append(None)
@@ -6777,14 +6769,10 @@ class FanoutDispatchParity(unittest.TestCase):
                         record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
                 elif step and step[0] == "tamper":
                     _, args = step
-                    manifest_path = (
-                        side / "repo" / ".gsd" / "fanout-dispatch" / (fanout_id or "") / "manifest.json"
-                    )
+                    manifest_path = side / "repo" / ".gsd" / "fanout-dispatch" / (fanout_id or "") / "manifest.json"
                     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                     manifest["units"][0]["verify"] = "exit 1"
-                    manifest_path.write_text(
-                        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-                    )
+                    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
                 else:
                     args = step
                 args = [a.replace("{fid}", fanout_id or "") for a in args]
@@ -6828,9 +6816,7 @@ class FanoutDispatchParity(unittest.TestCase):
     def results_for(self, units: list[tuple[str, str]]) -> dict[str, Any]:
         return {
             "fanout_id": "{fid}",
-            "results": [
-                {"id": uid, "verdict": self.verdict(self.PLAYBOOKS[leg])} for uid, leg in units
-            ],
+            "results": [{"id": uid, "verdict": self.verdict(self.PLAYBOOKS[leg])} for uid, leg in units],
         }
 
     def test_self_test(self) -> None:
@@ -6872,18 +6858,14 @@ class FanoutDispatchParity(unittest.TestCase):
         self.assertEqual(self.held(self.sides[1]), self.held(self.sides[0]))
 
     def test_plan_valid_zero_writes(self) -> None:
-        repo_before = [
-            {k: v for k, v in self.held(side).items() if k.startswith("repo/")} for side in self.sides
-        ]
+        repo_before = [{k: v for k, v in self.held(side).items() if k.startswith("repo/")} for side in self.sides]
         results = self.paired(
             [
                 ("write", "assignment.json", self.ASSIGNMENT, ["plan", "--assignment", "assignment.json"]),
             ]
         )
         self.assertEqual([code for code, _ in results], [0])
-        repo_after = [
-            {k: v for k, v in self.held(side).items() if k.startswith("repo/")} for side in self.sides
-        ]
+        repo_after = [{k: v for k, v in self.held(side).items() if k.startswith("repo/")} for side in self.sides]
         self.assertEqual(repo_after, repo_before)
 
     def test_plan_parked_units(self) -> None:
@@ -6896,9 +6878,7 @@ class FanoutDispatchParity(unittest.TestCase):
                 {"id": "p4", "task": "alpha fix two", "tool": None},
             ],
         }
-        results = self.paired(
-            [("write", "assignment.json", assignment, ["plan", "--assignment", "assignment.json"])]
-        )
+        results = self.paired([("write", "assignment.json", assignment, ["plan", "--assignment", "assignment.json"])])
         self.assertEqual([code for code, _ in results], [1])
         out = results[0][1]
         self.assertIn(b"no single steps-playbook leg", out)
@@ -6935,14 +6915,9 @@ class FanoutDispatchParity(unittest.TestCase):
             fanout_id = manifest["fanout_id"]
             for unit in manifest["units"]:
                 record = json.loads(
-                    (
-                        side
-                        / "repo"
-                        / ".gsd"
-                        / unit["tool"]
-                        / "runs"
-                        / f"{unit['run_id']}.json"
-                    ).read_text(encoding="utf-8")
+                    (side / "repo" / ".gsd" / unit["tool"] / "runs" / f"{unit['run_id']}.json").read_text(
+                        encoding="utf-8"
+                    )
                 )
                 blob = json.dumps([fanout_id, unit["id"], unit["verify"]], sort_keys=True)
                 self.assertEqual(
@@ -6952,9 +6927,7 @@ class FanoutDispatchParity(unittest.TestCase):
                 self.assertEqual(record["fanout_unit"], [fanout_id, unit["id"]])
 
     def test_dispatch_dry_run_zero_writes(self) -> None:
-        before = [
-            {k: v for k, v in self.held(side).items() if k.startswith("repo/")} for side in self.sides
-        ]
+        before = [{k: v for k, v in self.held(side).items() if k.startswith("repo/")} for side in self.sides]
         results = self.paired(
             [
                 (
@@ -6968,9 +6941,7 @@ class FanoutDispatchParity(unittest.TestCase):
         )
         self.assertEqual([code for code, _ in results], [0, 0])
         self.assertEqual(results[0][1], results[1][1])  # byte-identical re-run
-        after = [
-            {k: v for k, v in self.held(side).items() if k.startswith("repo/")} for side in self.sides
-        ]
+        after = [{k: v for k, v in self.held(side).items() if k.startswith("repo/")} for side in self.sides]
         self.assertEqual(after, before)
 
     def test_dispatch_live_holder_blocked(self) -> None:
@@ -7030,7 +7001,12 @@ class FanoutDispatchParity(unittest.TestCase):
         results = self.paired(
             [
                 ("write", "bad.json", bad, ["dispatch", "--assignment", "bad.json"]),
-                ("write", "bad-results.json", bad_results, ["join", "--fanout", "{fid}", "--results", "bad-results.json"]),
+                (
+                    "write",
+                    "bad-results.json",
+                    bad_results,
+                    ["join", "--fanout", "{fid}", "--results", "bad-results.json"],
+                ),
             ]
         )
         self.assertEqual([code for code, _ in results], [0, 1])
@@ -7181,9 +7157,7 @@ class FanoutDispatchParity(unittest.TestCase):
     def test_multi_workbook_unit(self) -> None:
         multi = {
             "goal": "g",
-            "units": [
-                {"id": "m1", "task": "delta multi the thing", "tool": None, "verify": ["exit 0", "exit 0"]}
-            ],
+            "units": [{"id": "m1", "task": "delta multi the thing", "tool": None, "verify": ["exit 0", "exit 0"]}],
         }
         results = self.paired(
             [
@@ -7204,15 +7178,12 @@ class FanoutDispatchParity(unittest.TestCase):
         # A single-string verify for a two-workbook tool parks the unit.
         parked_multi = {
             "goal": "g",
-            "units": [
-                {"id": "m2", "task": "delta multi again", "tool": None, "verify": "exit 0"}
-            ],
+            "units": [{"id": "m2", "task": "delta multi again", "tool": None, "verify": "exit 0"}],
         }
-        results = self.paired(
-            [("write", "multi2.json", parked_multi, ["plan", "--assignment", "multi2.json"])]
-        )
+        results = self.paired([("write", "multi2.json", parked_multi, ["plan", "--assignment", "multi2.json"])])
         self.assertEqual([code for code, _ in results], [1])
         self.assertIn(b"verify must be a list of 2 predicates", results[0][1])
+
 
 if __name__ == "__main__":
     unittest.main()
