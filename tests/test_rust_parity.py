@@ -6155,8 +6155,7 @@ class RunnerParity(unittest.TestCase):
         data = re.sub(rb"run-\d{8}T\d{6}Z-[0-9a-f]{8}", b"run-ID", data)
         data = re.sub(rb'"at": "[^"]*"', b'"at": "T"', data)
         data = re.sub(rb"'at': '[^']*'", b"'at': 'T'", data)
-        data = re.sub(rb'"ts": [^,}\n]+', b'"ts": 0', data)
-        return data
+        return re.sub(rb'"ts": [^,}\n]+', b'"ts": 0', data)
 
     def held(self, side: Path) -> dict[str, tuple[int, bytes]]:
         return {
