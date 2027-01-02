@@ -4873,8 +4873,7 @@ class DispatchEventsParity(unittest.TestCase):
     def norm(data: bytes) -> bytes:
         data = re.sub(rb'"ts":\s*"[^"]*"', b'"ts": "T"', data)
         data = re.sub(rb'"started_at": "[^"]*"', b'"started_at": "T"', data)
-        data = re.sub(rb'"ended_at": "[^"]*"', b'"ended_at": "T"', data)
-        return data
+        return re.sub(rb'"ended_at": "[^"]*"', b'"ended_at": "T"', data)
 
     def seed(self, rel: str, data: bytes) -> None:
         for side in self.sides:
