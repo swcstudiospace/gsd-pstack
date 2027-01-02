@@ -4911,15 +4911,38 @@ class DispatchEventsParity(unittest.TestCase):
     def test_a_run_from_start_to_end(self) -> None:
         # The events directory does not exist yet on either side.
         self.assertEqual(self.say("emit", "run-1", "run.started")[0], 0)
-        self.say("emit", "run-1", "unit.bound", "--unit-id", "u1", "--subcommand", "alpha-fix",
-                 "--workbook", "docs/a.md", "--record-id", "run-a")
-        self.say("emit", "run-1", "unit.bound", "--unit-id", "u2", "--subcommand", "beta-build",
-                 "--workbook", "docs/b.md", "--record-id", "run-b")
+        self.say(
+            "emit",
+            "run-1",
+            "unit.bound",
+            "--unit-id",
+            "u1",
+            "--subcommand",
+            "alpha-fix",
+            "--workbook",
+            "docs/a.md",
+            "--record-id",
+            "run-a",
+        )
+        self.say(
+            "emit",
+            "run-1",
+            "unit.bound",
+            "--unit-id",
+            "u2",
+            "--subcommand",
+            "beta-build",
+            "--workbook",
+            "docs/b.md",
+            "--record-id",
+            "run-b",
+        )
         self.say("emit", "run-1", "unit.parked", "--unit-id", "u3")
         self.say("emit", "run-1", "unit.started", "--unit-id", "u1")
         self.say("emit", "run-1", "unit.succeeded", "--unit-id", "u1", "--duration-ms", "12")
-        self.say("emit", "run-1", "unit.failed", "--unit-id", "u2", "--error-code", "gate.fail",
-                 "--error-summary", "boom")
+        self.say(
+            "emit", "run-1", "unit.failed", "--unit-id", "u2", "--error-code", "gate.fail", "--error-summary", "boom"
+        )
         self.say("emit", "run-1", "run.finished")
         self.assertEqual(self.say("show", "run-1")[0], 0)
         # A second run, so `latest` has a choice; seq restarts per run.
@@ -4961,21 +4984,32 @@ class DispatchEventsParity(unittest.TestCase):
         outcomes = []
         for command, side in zip(self.commands(), self.sides):
             summary = (
-                f"\x1b[31mfailed\x1b[0m at {side}/repo/x.py password=hunter2 "
-                f"sk-{'A1b2C3d4E5f6G7h8I9j0'} " + "y" * 400
+                f"\x1b[31mfailed\x1b[0m at {side}/repo/x.py password=hunter2 sk-{'A1b2C3d4E5f6G7h8I9j0'} " + "y" * 400
             )
             done = subprocess.run(
-                [*command, "--repo", "repo", "emit", "run-1", "unit.failed",
-                 "--unit-id", "u1", "--error-code", "gate.fail", "--error-summary", summary],
-                cwd=side, capture_output=True,
+                [
+                    *command,
+                    "--repo",
+                    "repo",
+                    "emit",
+                    "run-1",
+                    "unit.failed",
+                    "--unit-id",
+                    "u1",
+                    "--error-code",
+                    "gate.fail",
+                    "--error-summary",
+                    summary,
+                ],
+                cwd=side,
+                capture_output=True,
             )
-            shown = subprocess.run(
-                [*command, "--repo", "repo", "show", "run-1"], cwd=side, capture_output=True
-            )
+            shown = subprocess.run([*command, "--repo", "repo", "show", "run-1"], cwd=side, capture_output=True)
             outcomes.append((done, shown, self.held(side)))
         (done_py, shown_py, held_py), (done_rs, shown_rs, held_rs) = outcomes
-        self.assertEqual((done_rs.returncode, done_rs.stdout, done_rs.stderr),
-                         (done_py.returncode, done_py.stdout, done_py.stderr))
+        self.assertEqual(
+            (done_rs.returncode, done_rs.stdout, done_rs.stderr), (done_py.returncode, done_py.stdout, done_py.stderr)
+        )
         self.assertEqual(self.norm(shown_rs.stdout), self.norm(shown_py.stdout))
         self.assertEqual(shown_rs.returncode, shown_py.returncode)
         self.assertEqual(held_rs, held_py)
@@ -4986,30 +5020,52 @@ class DispatchEventsParity(unittest.TestCase):
     def test_seeded_logs_and_the_reducer(self) -> None:
         def envelope(seq: int, type_: str, **extra: Any) -> str:
             base: dict[str, Any] = {
-                "schema_version": 1, "event_id": f"run-5:{seq}", "run_id": "run-5",
-                "seq": seq, "type": type_, "ts": "2026-01-01T00:00:00Z", "unit_id": None,
-                "subcommand": None, "workbook": None, "workbooks": None, "record_id": None,
-                "duration_ms": None, "error": None, "detail": None,
+                "schema_version": 1,
+                "event_id": f"run-5:{seq}",
+                "run_id": "run-5",
+                "seq": seq,
+                "type": type_,
+                "ts": "2026-01-01T00:00:00Z",
+                "unit_id": None,
+                "subcommand": None,
+                "workbook": None,
+                "workbooks": None,
+                "record_id": None,
+                "duration_ms": None,
+                "error": None,
+                "detail": None,
             }
             base.update(extra)
             return json.dumps(base, sort_keys=True)
 
         lines = [
-            envelope(2, "unit.bound", unit_id="u1", subcommand="alpha",
-                     workbooks=["docs/a.md", "docs/b.md"],
-                     steps=[{"workbook": "docs/a.md", "ok": True}]),
-            envelope(2, "unit.bound", unit_id="u1", subcommand="alpha",
-                     workbooks=["docs/a.md", "docs/b.md"],
-                     steps=[{"workbook": "docs/a.md", "ok": True}]),
+            envelope(
+                2,
+                "unit.bound",
+                unit_id="u1",
+                subcommand="alpha",
+                workbooks=["docs/a.md", "docs/b.md"],
+                steps=[{"workbook": "docs/a.md", "ok": True}],
+            ),
+            envelope(
+                2,
+                "unit.bound",
+                unit_id="u1",
+                subcommand="alpha",
+                workbooks=["docs/a.md", "docs/b.md"],
+                steps=[{"workbook": "docs/a.md", "ok": True}],
+            ),
             envelope(4, "unit.started", unit_id="u1"),
             envelope(5, "run.finished", detail={"succeeded": 0, "failed": 0, "parked": 0, "pending": 1}),
             envelope(6, "unit.succeeded", unit_id="u9", workbooks="notalist"),
             envelope(7, "unit.succeeded", unit_id="u8", steps=[{"workbook": "x.md"}]),
             envelope(8, "unit.failed", unit_id="u7", detail={"units": "two"}),
-            json.dumps({"schema_version": 2, "event_id": "run-5:9", "run_id": "run-5",
-                        "seq": 9, "type": "run.started"}),
-            json.dumps({"schema_version": 1, "event_id": "run-5:10", "run_id": "other",
-                        "seq": 10, "type": "run.started"}),
+            json.dumps(
+                {"schema_version": 2, "event_id": "run-5:9", "run_id": "run-5", "seq": 9, "type": "run.started"}
+            ),
+            json.dumps(
+                {"schema_version": 1, "event_id": "run-5:10", "run_id": "other", "seq": 10, "type": "run.started"}
+            ),
             "not json",
             "42",
         ]
@@ -5018,10 +5074,10 @@ class DispatchEventsParity(unittest.TestCase):
         self.assertEqual(self.say("show", "latest")[0], 1)
 
     def test_torn_tail_then_emit_and_show(self) -> None:
-        good = json.dumps({"schema_version": 1, "event_id": "run-9:1", "run_id": "run-9",
-                           "seq": 1, "type": "run.started"})
-        self.seed(f"{self.EVENTS}/run-9.jsonl",
-                  (good + '\n{"schema_version": 1, "ev').encode())
+        good = json.dumps(
+            {"schema_version": 1, "event_id": "run-9:1", "run_id": "run-9", "seq": 1, "type": "run.started"}
+        )
+        self.seed(f"{self.EVENTS}/run-9.jsonl", (good + '\n{"schema_version": 1, "ev').encode())
         self.assertEqual(self.say("show", "run-9")[0], 1)
         self.assertEqual(self.say("emit", "run-9", "run.finished")[0], 0)
         self.assertEqual(self.say("show", "run-9")[0], 1)
