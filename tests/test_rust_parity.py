@@ -6193,7 +6193,7 @@ class RunnerParity(unittest.TestCase):
     def say(self, *args: str) -> tuple[int, bytes]:
         return self.assert_same("--repo", "repo", "--registry", str(self.registry), *args)
 
-    def paired(self, steps: list) -> list[tuple[int, bytes]]:
+    def paired(self, steps: list[Any]) -> list[tuple[int, bytes]]:
         """Run one scenario on both sides, each with its own minted run id.
 
         A step is a list of arguments for the runner (after `--repo` /
@@ -6248,18 +6248,19 @@ class RunnerParity(unittest.TestCase):
         self.assertEqual(out, b"SELF-TEST OK (29 checks)\n")
 
     def test_help_and_usage(self) -> None:
-        for args in (
+        help_cases: list[tuple[str, ...]] = [
             ("--help",),
             ("-h",),
             ("dispatch", "--help"),
             ("transition", "--help"),
             ("resume", "--help"),
             ("status", "--help"),
-        ):
+        ]
+        for args in help_cases:
             with self.subTest(args=args):
                 code, _ = self.assert_same(*args)
                 self.assertEqual(code, 0)
-        for args in (
+        usage_cases: list[tuple[str, ...]] = [
             (),
             ("bogus",),
             ("transition",),
@@ -6269,7 +6270,8 @@ class RunnerParity(unittest.TestCase):
             ("resume", "--run"),
             ("--self-test=1",),
             ("dispatch", "--json=1"),
-        ):
+        ]
+        for args in usage_cases:
             with self.subTest(args=args):
                 code, _ = self.assert_same(*args)
                 self.assertEqual(code, 2)
