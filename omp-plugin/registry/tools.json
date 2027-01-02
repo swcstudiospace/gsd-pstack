@@ -66,6 +66,7 @@
       "coverage": "covered",
       "cues": [],
       "entry_point": {
+        "gsd": "ralph-milestone",
         "ref": "omp-plugin/scripts/ralph_milestone.py",
         "type": "code"
       },
@@ -544,6 +545,7 @@
       "coverage": "covered",
       "cues": [],
       "entry_point": {
+        "gsd": "workbook-select",
         "ref": "omp-plugin/scripts/suite_route.py",
         "type": "code"
       },
@@ -1114,6 +1116,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "planning-health",
         "ref": "omp-plugin/scripts/planning_health.py",
         "type": "code"
       },
@@ -1227,6 +1230,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "ai-spec-check",
         "ref": "omp-plugin/scripts/ai_spec_check.py",
         "type": "code"
       },
@@ -1264,6 +1268,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "capture-queue",
         "ref": "omp-plugin/scripts/capture_queue.py",
         "type": "code"
       },
@@ -1301,6 +1306,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "graphify-lite",
         "ref": "omp-plugin/scripts/graphify_lite.py",
         "type": "code"
       },
@@ -1367,6 +1373,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "cursor-sdk-scan",
         "ref": "omp-plugin/scripts/cursor_sdk_scan.py",
         "type": "code"
       },
@@ -1404,6 +1411,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "harness-drift",
         "ref": "omp-plugin/scripts/harness_drift.py",
         "type": "code"
       },
@@ -1441,6 +1449,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "cli-agent-lint",
         "ref": "omp-plugin/scripts/cli_agent_lint.py",
         "type": "code"
       },
@@ -1635,6 +1644,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "planning-stats",
         "ref": "omp-plugin/scripts/planning_stats.py",
         "type": "code"
       },
@@ -1679,6 +1689,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "progress-report",
         "ref": "omp-plugin/scripts/progress_report.py",
         "type": "code"
       },
@@ -1723,6 +1734,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "nyquist-gap-audit",
         "ref": "omp-plugin/scripts/nyquist_gap_audit.py",
         "type": "code"
       },
@@ -1767,6 +1779,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "workflow-forensics",
         "ref": "omp-plugin/scripts/workflow_forensics.py",
         "type": "code"
       },
@@ -1811,6 +1824,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "thread-store",
         "ref": "omp-plugin/scripts/thread_store.py",
         "type": "code"
       },
@@ -1855,6 +1869,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "handoff-packet",
         "ref": "omp-plugin/scripts/handoff_packet.py",
         "type": "code"
       },
@@ -1899,6 +1914,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "plan-import-check",
         "ref": "omp-plugin/scripts/plan_import_check.py",
         "type": "code"
       },
@@ -1943,6 +1959,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "docs-ingest-inventory",
         "ref": "omp-plugin/scripts/docs_ingest_inventory.py",
         "type": "code"
       },
@@ -1987,6 +2004,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "codebase-inventory",
         "ref": "omp-plugin/scripts/codebase_inventory.py",
         "type": "code"
       },
@@ -2031,6 +2049,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "milestone-close-check",
         "ref": "omp-plugin/scripts/milestone_close_check.py",
         "type": "code"
       },
@@ -2075,6 +2094,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "pstack-docs-check",
         "ref": "omp-plugin/scripts/pstack_docs_check.py",
         "type": "code"
       },
@@ -2119,6 +2139,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "new-plugin-pr-check",
         "ref": "omp-plugin/scripts/new_plugin_pr_check.py",
         "type": "code"
       },
@@ -2163,6 +2184,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "marketplace-inventory",
         "ref": "omp-plugin/scripts/marketplace_inventory.py",
         "type": "code"
       },
@@ -2208,6 +2230,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "orchestrate-plan-check",
         "ref": "omp-plugin/scripts/orchestrate_plan_check.py",
         "type": "code"
       },
@@ -2252,6 +2275,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "merge-conflict-scan",
         "ref": "omp-plugin/scripts/merge_conflict_scan.py",
         "type": "code"
       },
@@ -2296,6 +2320,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "pr-tidy-check",
         "ref": "omp-plugin/scripts/pr_tidy_check.py",
         "type": "code"
       },
@@ -2340,6 +2365,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "bench-claim-check",
         "ref": "omp-plugin/scripts/bench_claim_check.py",
         "type": "code"
       },
@@ -2384,6 +2410,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "verification-map-check",
         "ref": "omp-plugin/scripts/verification_map_check.py",
         "type": "code"
       },
@@ -2428,6 +2455,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "work-digest",
         "ref": "omp-plugin/scripts/work_digest.py",
         "type": "code"
       },
@@ -2472,6 +2500,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "blast-radius-scan",
         "ref": "omp-plugin/scripts/blast_radius_scan.py",
         "type": "code"
       },
@@ -2516,6 +2545,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "workbook-sync",
         "ref": "omp-plugin/scripts/workbook_sync.py",
         "type": "code"
       },
@@ -2558,6 +2588,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "cursor-brief",
         "ref": "omp-plugin/scripts/cursor_brief.py",
         "type": "code"
       },
@@ -2600,6 +2631,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "lifecycle-next",
         "ref": "omp-plugin/scripts/lifecycle_next.py",
         "type": "code"
       },
@@ -2642,6 +2674,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "poteto-explain",
         "ref": "omp-plugin/scripts/poteto_explain.py",
         "type": "code"
       },
@@ -2684,6 +2717,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "review-gate",
         "ref": "omp-plugin/scripts/review_gate.py",
         "type": "code"
       },
@@ -2726,6 +2760,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "sync-ledger",
         "ref": "omp-plugin/scripts/sync_ledger.py",
         "type": "code"
       },
@@ -2768,6 +2803,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "fanout-dispatch",
         "ref": "omp-plugin/scripts/fanout_dispatch.py",
         "type": "code"
       },
@@ -2815,6 +2851,7 @@
         ]
       ],
       "entry_point": {
+        "gsd": "workflow-stack",
         "ref": "omp-plugin/scripts/workflow_stack.py",
         "type": "code"
       },

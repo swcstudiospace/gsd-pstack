@@ -33,6 +33,11 @@
  *   CONTINUUM_NATS_URL       (nats://127.0.0.1:4422, used by the publisher)
  *   CONTINUUM_NATS_CONF      (/etc/omega-plane-nats/nats-server.conf)
  *   CONTINUUM_LEDGER_DB      (kanbanos_bridge)
+ *   CONTINUUM_DATABEND_HOST  (127.0.0.1)
+ *   CONTINUUM_DATABEND_PORT  (8000, the canonical Nomad cosmo-databend
+ *                            HTTP port; the legacy 18000 loopback
+ *                            address was retired when the instance
+ *                            moved behind the tailnet shim)
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -49,7 +54,34 @@ const { phaseStateMachine, KERNEL_VERSION, PHASE_MACHINE_VERSION } = await impor
 const BENDSQL = process.env.CONTINUUM_BENDSQL || `${HOME}/src/wave3/continuum-tools/bendsql`;
 const PASS_FILE = process.env.CONTINUUM_PASS_FILE || `${HOME}/.continuum/databend-omega.pass`;
 const PW = readFileSync(PASS_FILE, 'utf8').trim();
-const DSN = `databend://omega_prime:${encodeURIComponent(PW)}@127.0.0.1:18000/default?sslmode=disable`;
+const DB_HOST = process.env.CONTINUUM_DATABEND_HOST || '127.0.0.1';
+const DB_PORT = process.env.CONTINUUM_DATABEND_PORT || '8000';
+if (!/^[A-Za-z0-9.-]+$/.test(DB_HOST) || !/^\d+$/.test(DB_PORT) || +DB_PORT < 1 || +DB_PORT > 65535) {
+  throw new Error(`invalid Databend endpoint: CONTINUUM_DATABEND_HOST=${DB_HOST} CONTINUUM_DATABEND_PORT=${DB_PORT}`);
+}
+let DSN = `databend://omega_prime:${encodeURIComponent(PW)}@${DB_HOST}:${DB_PORT}/default?sslmode=disable`;
+// Legacy-endpoint fallback (F-11): the default moved from 18000 to
+// 8000 in phase 101. When the operator set neither env var and a
+// query against the default endpoint fails, sql() probes the legacy
+// port once; if it answers, the bridge switches to it and says so on
+// stderr instead of leaving the environment failing silently.
+const ENDPOINT_EXPLICIT = Boolean(process.env.CONTINUUM_DATABEND_HOST || process.env.CONTINUUM_DATABEND_PORT);
+let legacyProbed = false;
+function probeLegacy() {
+  legacyProbed = true;
+  const legacy = `databend://omega_prime:${encodeURIComponent(PW)}@${DB_HOST}:18000/default?sslmode=disable`;
+  try {
+    execFileSync(BENDSQL, ['--query=SELECT 1'], {
+      encoding: 'utf8', timeout: 10000,
+      env: { ...process.env, DATABEND_DSN: legacy, BENDSQL_DSN: legacy, BENDSQL_PASSWORD: PW, DATABEND_PASSWORD: PW },
+    });
+  } catch {
+    return false;
+  }
+  console.error(`continuum_bridge: Databend at ${DB_HOST}:${DB_PORT} did not answer; using the legacy endpoint ${DB_HOST}:18000 — set CONTINUUM_DATABEND_PORT to make this explicit`);
+  DSN = legacy;
+  return true;
+}
 const DB = process.env.CONTINUUM_LEDGER_DB || 'kanbanos_bridge';
 const PY = process.env.CONTINUUM_PYTHON || `${HOME}/src/wave3/continuum-tools/.venv/bin/python`;
 const PUBLISH = process.env.CONTINUUM_PUBLISH_PY || `${HERE}/continuum_publish.py`;
@@ -57,10 +89,17 @@ const PUBLISH = process.env.CONTINUUM_PUBLISH_PY || `${HERE}/continuum_publish.p
 function sql(q) {
   // Credentials go via the environment, never argv: on Linux argv is
   // world-readable via /proc/<pid>/cmdline while bendsql runs.
-  return execFileSync(BENDSQL, [`--query=SET ROLE omega_plane; USE ${DB}; ${q}`], {
-    encoding: 'utf8', timeout: 30000,
-    env: { ...process.env, DATABEND_DSN: DSN, BENDSQL_DSN: DSN, BENDSQL_PASSWORD: PW, DATABEND_PASSWORD: PW },
-  });
+  const run = () =>
+    execFileSync(BENDSQL, [`--query=SET ROLE omega_plane; USE ${DB}; ${q}`], {
+      encoding: 'utf8', timeout: 30000,
+      env: { ...process.env, DATABEND_DSN: DSN, BENDSQL_DSN: DSN, BENDSQL_PASSWORD: PW, DATABEND_PASSWORD: PW },
+    });
+  try {
+    return run();
+  } catch (err) {
+    if (!ENDPOINT_EXPLICIT && !legacyProbed && probeLegacy()) return run();
+    throw err;
+  }
 }
 function sqlRows(q) {
   const out = sql(q).trim();

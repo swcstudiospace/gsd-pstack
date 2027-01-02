@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Phase 101 switch-over: the registry's 37 ported entry points carry a `gsd` binding and resolve to the Rust binary on Linux x86_64 when it is built and the measured switch record (`omp-plugin/registry/gsd-switch.json`) says the port is faster there — all 37 measured faster (Python 243.7–476.0 ms vs gsd 3.4–7.4 ms per invocation on the estate host) and are switched. Every other host and case keeps resolving to the Python scripts. `install.sh` builds the binary where cargo exists and warns-and-continues elsewhere. `continuum_bridge.mjs` takes its Databend endpoint from `CONTINUUM_DATABEND_HOST`/`CONTINUUM_DATABEND_PORT` (default 127.0.0.1:8000) instead of the retired hard-coded 127.0.0.1:18000.
+
 - W4 behavioural-identity gate (phase 102): the full Rust parity corpus verified against the Python baseline: byte-identical on Python 3.12, and on 3.11 modulo the declared error-wording class (see the phase 102 record for the conditional verdict), and `tests/test_rust_parity.py` now pins the REG-18 disposition — conflicting-content reuse of an event_id resolves to the lexicographically smallest canonical event, order-independent, in both implementations.
 
 - Deterministic code-quality gate rules for safe deserialization (`unsafe-deserialization`, `unsafe-yaml-load`) and temp-file creation (`insecure-tempfile`), with self-test seeds and tests. Star imports use hardcoded `__all__` tables without importing scanned code, `_pickle` spellings are covered, and conditional/container aliases plus nested defaults after outer-scope imports are resolved without quadratic replay on large files.

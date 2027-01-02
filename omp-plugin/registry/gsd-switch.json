@@ -1,0 +1,255 @@
+{
+  "entries": {
+    "ai-spec-check": {
+      "gsd_ms": 4.0,
+      "probe": "--help median of 7",
+      "python_ms": 367.1,
+      "switched": true
+    },
+    "bench-claim-check": {
+      "gsd_ms": 3.9,
+      "probe": "--help median of 7",
+      "python_ms": 352.8,
+      "switched": true
+    },
+    "blast-radius-scan": {
+      "gsd_ms": 4.5,
+      "probe": "--help median of 7",
+      "python_ms": 305.4,
+      "switched": true
+    },
+    "capture-queue": {
+      "gsd_ms": 3.7,
+      "probe": "--help median of 7",
+      "python_ms": 313.4,
+      "switched": true
+    },
+    "cli-agent-lint": {
+      "gsd_ms": 4.9,
+      "probe": "--help median of 7",
+      "python_ms": 317.6,
+      "switched": true
+    },
+    "codebase-inventory": {
+      "gsd_ms": 3.4,
+      "probe": "--help median of 7",
+      "python_ms": 303.1,
+      "real_probe": {
+        "argv": [],
+        "gsd_ms": 4.0,
+        "python_ms": 366.3
+      },
+      "switched": true
+    },
+    "cursor-brief": {
+      "gsd_ms": 4.0,
+      "probe": "--help median of 7",
+      "python_ms": 333.5,
+      "switched": true
+    },
+    "cursor-sdk-scan": {
+      "gsd_ms": 5.0,
+      "probe": "--help median of 7",
+      "python_ms": 375.3,
+      "switched": true
+    },
+    "docs-ingest-inventory": {
+      "gsd_ms": 4.0,
+      "probe": "--help median of 7",
+      "python_ms": 321.4,
+      "switched": true
+    },
+    "fanout-dispatch": {
+      "gsd_ms": 4.4,
+      "probe": "--help median of 7",
+      "python_ms": 421.4,
+      "switched": true
+    },
+    "graphify-lite": {
+      "gsd_ms": 4.8,
+      "probe": "--help median of 7",
+      "python_ms": 280.0,
+      "switched": true
+    },
+    "handoff-packet": {
+      "gsd_ms": 4.0,
+      "probe": "--help median of 7",
+      "python_ms": 269.9,
+      "switched": true
+    },
+    "harness-drift": {
+      "gsd_ms": 4.3,
+      "probe": "--help median of 7",
+      "python_ms": 283.8,
+      "switched": true
+    },
+    "lifecycle-next": {
+      "gsd_ms": 4.5,
+      "probe": "--help median of 7",
+      "python_ms": 396.5,
+      "switched": true
+    },
+    "marketplace-inventory": {
+      "gsd_ms": 7.4,
+      "probe": "--help median of 7",
+      "python_ms": 317.0,
+      "switched": true
+    },
+    "merge-conflict-scan": {
+      "gsd_ms": 4.5,
+      "probe": "--help median of 7",
+      "python_ms": 342.6,
+      "switched": true
+    },
+    "milestone-close-check": {
+      "gsd_ms": 3.8,
+      "probe": "--help median of 7",
+      "python_ms": 345.3,
+      "switched": true
+    },
+    "new-plugin-pr-check": {
+      "gsd_ms": 6.2,
+      "probe": "--help median of 7",
+      "python_ms": 297.4,
+      "switched": true
+    },
+    "nyquist-gap-audit": {
+      "gsd_ms": 5.1,
+      "probe": "--help median of 7",
+      "python_ms": 353.2,
+      "switched": true
+    },
+    "orchestrate-plan-check": {
+      "gsd_ms": 4.4,
+      "probe": "--help median of 7",
+      "python_ms": 359.9,
+      "switched": true
+    },
+    "plan-import-check": {
+      "gsd_ms": 5.2,
+      "probe": "--help median of 7",
+      "python_ms": 330.1,
+      "switched": true
+    },
+    "planning-health": {
+      "gsd_ms": 6.0,
+      "probe": "--help median of 7",
+      "python_ms": 476.0,
+      "switched": true
+    },
+    "planning-stats": {
+      "gsd_ms": 5.2,
+      "probe": "--help median of 7",
+      "python_ms": 388.0,
+      "real_probe": {
+        "argv": [],
+        "gsd_ms": 5.0,
+        "python_ms": 281.6
+      },
+      "switched": true
+    },
+    "poteto-explain": {
+      "gsd_ms": 5.0,
+      "probe": "--help median of 7",
+      "python_ms": 404.7,
+      "switched": true
+    },
+    "pr-tidy-check": {
+      "gsd_ms": 3.9,
+      "probe": "--help median of 7",
+      "python_ms": 285.2,
+      "switched": true
+    },
+    "progress-report": {
+      "gsd_ms": 6.1,
+      "probe": "--help median of 7",
+      "python_ms": 327.7,
+      "real_probe": {
+        "argv": [],
+        "gsd_ms": 5.1,
+        "python_ms": 268.0
+      },
+      "switched": true
+    },
+    "pstack-docs-check": {
+      "gsd_ms": 6.0,
+      "probe": "--help median of 7",
+      "python_ms": 275.8,
+      "switched": true
+    },
+    "ralph-milestone": {
+      "gsd_ms": 4.1,
+      "probe": "--help median of 7",
+      "python_ms": 272.5,
+      "switched": true
+    },
+    "review-gate": {
+      "gsd_ms": 5.3,
+      "probe": "--help median of 7",
+      "python_ms": 340.1,
+      "switched": true
+    },
+    "sync-ledger": {
+      "gsd_ms": 4.8,
+      "probe": "--help median of 7",
+      "python_ms": 287.3,
+      "switched": true
+    },
+    "thread-store": {
+      "gsd_ms": 5.4,
+      "probe": "--help median of 7",
+      "python_ms": 243.7,
+      "switched": true
+    },
+    "verification-map-check": {
+      "gsd_ms": 4.2,
+      "probe": "--help median of 7",
+      "python_ms": 300.8,
+      "switched": true
+    },
+    "work-digest": {
+      "gsd_ms": 4.7,
+      "probe": "--help median of 7",
+      "python_ms": 272.1,
+      "switched": true
+    },
+    "workbook-select": {
+      "gsd_ms": 4.4,
+      "probe": "--help median of 7",
+      "python_ms": 339.9,
+      "switched": true
+    },
+    "workbook-sync": {
+      "gsd_ms": 5.7,
+      "probe": "--help median of 7",
+      "python_ms": 375.0,
+      "switched": true
+    },
+    "workflow-forensics": {
+      "gsd_ms": 4.2,
+      "probe": "--help median of 7",
+      "python_ms": 279.2,
+      "switched": true
+    },
+    "workflow-stack": {
+      "gsd_ms": 4.9,
+      "probe": "--help median of 7",
+      "python_ms": 362.2,
+      "switched": true
+    }
+  },
+  "host": {
+    "hostname": "baremetal-jxyc",
+    "machine": "x86_64",
+    "note": "estate dedicated server (Texas checkout host); gsd is the native Rust build, no emulation",
+    "python": "3.14.4",
+    "system": "Linux"
+  },
+  "measured_at": "2027-01-02T17:09:58.522357+00:00",
+  "measured_at_local": "2027-01-03 AEDT (estate time; measured_at is UTC)",
+  "measured_commit": "7cd739a (origin/main at measurement; binary built from this checkout)",
+  "method": "--help median of 7 after 1 warm-up (startup + parser construction); real read-only probes median of 5 where listed; switched only where gsd_ms < python_ms",
+  "parity": "Equivalence is gated by the parity corpus, not by these timings: tests/test_rust_parity.py + tests/test_rattle_parity.py + tests/test_kernel_parity.py — 296 tests OK on Python 3.12 at the measured commit (phase 102 record). The timings here measure the per-invocation startup delta (--help: interpreter start + parser construction vs the native binary), which is the dominant cost of these short-lived CLI tools; three ports also carry real read-only no-arg probes (see their probe fields).",
+  "phase": "101-rattle-switch-over",
+  "version": 1
+}

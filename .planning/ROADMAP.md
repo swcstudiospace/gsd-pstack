@@ -908,7 +908,7 @@ Progress:
 - [x] Phase 98: Port the subcommands that write state (Rust, programme W3)
 - [x] Phase 99: Port routing and briefs (Rust, programme W3)
 - [x] Phase 100: The four that start other programs (Rust, programme W3)
-- [ ] Phase 101: Switch callers to gsd (Rust, programme W3)
+- [x] Phase 101: Switch callers to gsd (Rust, programme W5, 2027-01-03) — all 37 ports bound and switched on measured timings; see `.planning/phases/101-rattle-switch-over/`
 - [x] Phase 102: W4 behavioural-identity gate (programme W4, 2027-01-03) — full-corpus identity clean on Python 3.11/3.12; see `.planning/phases/102-w4-identity-gate/`
 
 ### Phase 94: Rattle foundation and the first port
@@ -942,4 +942,5 @@ Progress:
 ### Phase 101: Switch callers to gsd
 
 - `.planning/phases/101-rattle-switch-over/PRD.md`
+- `.planning/phases/101-rattle-switch-over/101-01-SUMMARY.md`
 
