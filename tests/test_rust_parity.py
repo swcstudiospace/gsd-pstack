@@ -5074,6 +5074,50 @@ class DispatchEventsParity(unittest.TestCase):
         self.assertEqual(self.say("show", "run-5")[0], 1)
         self.assertEqual(self.say("show", "latest")[0], 1)
 
+    def test_conflicting_event_id_reuse_resolves_identically(self) -> None:
+        # W4 identity gate: the W2(b) conformance record (REG-18 note)
+        # dispositioned conflicting-content reuse of an existing event_id
+        # to this gate. Python's reducer resolves it deterministically to
+        # the lexicographically smallest canonical event, order-independent;
+        # the Rust port must resolve it the same way, in both seed orders.
+        def envelope(run: str, unit: str) -> str:
+            base: dict[str, Any] = {
+                "schema_version": 1,
+                "event_id": f"{run}:2",
+                "run_id": run,
+                "seq": 2,
+                "type": "unit.bound",
+                "ts": "2026-01-01T00:00:00Z",
+                "unit_id": unit,
+                "subcommand": "alpha",
+                "workbook": None,
+                "workbooks": None,
+                "record_id": None,
+                "duration_ms": None,
+                "error": None,
+                "detail": None,
+            }
+            return json.dumps(base, sort_keys=True)
+
+        def started(run: str) -> str:
+            return json.dumps(
+                {"schema_version": 1, "event_id": f"{run}:1", "run_id": run, "seq": 1, "type": "run.started"},
+                sort_keys=True,
+            )
+
+        # run-6: smaller canonical line second; run-7: smaller first.
+        for run, lines in (
+            ("run-6", [started("run-6"), envelope("run-6", "u-b"), envelope("run-6", "u-a")]),
+            ("run-7", [started("run-7"), envelope("run-7", "u-a"), envelope("run-7", "u-b")]),
+        ):
+            self.seed(f"{self.EVENTS}/{run}.jsonl", ("\n".join(lines) + "\n").encode())
+            code, out = self.say("show", run)
+            self.assertEqual(code, 0)
+            # The winner is the same unit in both orders: u-a's canonical
+            # form sorts before u-b's.
+            self.assertIn(b'"u-a"', out, run)
+            self.assertNotIn(b'"u-b"', out, run)
+
     def test_torn_tail_then_emit_and_show(self) -> None:
         good = json.dumps(
             {"schema_version": 1, "event_id": "run-9:1", "run_id": "run-9", "seq": 1, "type": "run.started"}

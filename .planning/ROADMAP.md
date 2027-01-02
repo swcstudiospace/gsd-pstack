@@ -902,13 +902,14 @@ keep the requirements; where they name Rattle, read Rust. Phase 94's Rattle port
 
 Progress:
 - [x] Phase 94: Rattle foundation and the first port (`harness-drift`) - this PR
-- [ ] Phase 95: Shared pieces the other ports need (Rust, programme W3)
-- [ ] Phase 96: Port the repository scanners (Rust, programme W3)
-- [ ] Phase 97: Port the planning readers (Rust, programme W3)
-- [ ] Phase 98: Port the subcommands that write state (Rust, programme W3)
-- [ ] Phase 99: Port routing and briefs (Rust, programme W3)
-- [ ] Phase 100: The four that start other programs (Rust, programme W3)
+- [x] Phase 95: Shared pieces the other ports need (Rust, programme W3)
+- [x] Phase 96: Port the repository scanners (Rust, programme W3)
+- [x] Phase 97: Port the planning readers (Rust, programme W3)
+- [x] Phase 98: Port the subcommands that write state (Rust, programme W3)
+- [x] Phase 99: Port routing and briefs (Rust, programme W3)
+- [x] Phase 100: The four that start other programs (Rust, programme W3)
 - [ ] Phase 101: Switch callers to gsd (Rust, programme W3)
+- [x] Phase 102: W4 behavioural-identity gate (programme W4, 2027-01-03) — full-corpus identity clean on Python 3.11/3.12; see `.planning/phases/102-w4-identity-gate/`
 
 ### Phase 94: Rattle foundation and the first port
 
