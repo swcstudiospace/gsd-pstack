@@ -6747,10 +6747,10 @@ class FanoutDispatchParity(unittest.TestCase):
         before running `args`. Every step's exit code, stdout and stderr
         must match across sides, and so must the final trees.
         """
-        per_side: list[list[subprocess.CompletedProcess[bytes]]] = []
+        per_side: list[list[subprocess.CompletedProcess[bytes] | None]] = []
         for command, side in zip(self.commands(), self.sides):
             fanout_id: str | None = getattr(self, "_fids", {}).get(side)
-            results: list[subprocess.CompletedProcess[bytes]] = []
+            results: list[subprocess.CompletedProcess[bytes] | None] = []
             for step in steps:
                 args: list[str]
                 if step and step[0] == "write":
