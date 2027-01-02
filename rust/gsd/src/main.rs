@@ -15,6 +15,7 @@ use gsd::cursor_brief;
 use gsd::cursor_sdk_scan;
 use gsd::dispatch_events;
 use gsd::docs_ingest_inventory;
+use gsd::fanout_dispatch;
 use gsd::graphify_lite;
 use gsd::handoff_packet;
 use gsd::harness_drift;
@@ -57,6 +58,7 @@ subcommands:
   cursor-brief            a hand-off brief for Cursor from one phase PLAN
   cursor-sdk-scan         known @cursor/sdk mistakes in TypeScript and JavaScript
   dispatch-events         the versioned event log of a fan-out dispatch run
+  fanout-dispatch         fan one assignment out to recorded subcommand runs
   docs-ingest-inventory   documents, their headings and broken links
   graphify-lite           a deterministic import graph over a Python tree
   handoff-packet          goal, work done and left, decisions and blockers of .planning/
@@ -99,6 +101,7 @@ fn main() -> ExitCode {
         Some((&b"codebase-inventory", rest)) => codebase_inventory::run(rest),
         Some((&b"cursor-sdk-scan", rest)) => cursor_sdk_scan::run(rest),
         Some((&b"dispatch-events", rest)) => dispatch_events::run(rest),
+        Some((&b"fanout-dispatch", rest)) => fanout_dispatch::run(rest),
         Some((&b"docs-ingest-inventory", rest)) => docs_ingest_inventory::run(rest),
         Some((&b"graphify-lite", rest)) => graphify_lite::run(rest),
         Some((&b"handoff-packet", rest)) => handoff_packet::run(rest),

@@ -5138,10 +5138,6 @@ class DispatchEventsParity(unittest.TestCase):
                 self.assertEqual(self.assert_same(*args)[0], code)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 @unittest.skipUnless(os.environ.get("GSD_RUST"), "set GSD_RUST to the built gsd binary")
 class GraphifyLiteParity(unittest.TestCase):
     """graphify_lite.py and `gsd graphify-lite` on two copies of one tree."""
@@ -6568,6 +6564,625 @@ class RunnerParity(unittest.TestCase):
         by_python = run(python, "status", "--run", run_id, "--json")
         by_rust = run(rust, "status", "--run", run_id, "--json")
         self.assertEqual(self.norm(by_rust.stdout, shared), self.norm(by_python.stdout, shared))
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class FanoutDispatchParity(unittest.TestCase):
+    """Fan-out dispatch binding, in Rust.
+
+    Each step runs in two copies of a fixture repository, one per
+    implementation, and stdout, stderr, the exit code and every file under
+    the side (manifest, briefs, run records, claims, the selection log and
+    the event logs) must stay alike, byte for byte. Normalised, identically
+    on both sides, are only the genuinely nondeterministic fields: fanout
+    ids and run ids (`fanout-`/`run-<stamp>-<hex>`), the `at` timestamps in
+    run records, the `ts` of selection-log lines and event envelopes, and
+    the `fanout_verify_sha256` digest — a pure function of the fanout id,
+    the unit id and the unit's `verify`, so it differs exactly where the
+    fanout id does; its exact value is pinned separately in
+    `test_dispatch_digest_is_the_scripts` against the digest formula.
+    Nothing else is normalised.
+
+    The 120-second predicate timeout is not driven here: a live timeout
+    case would sleep both sides for two minutes and race the group kill,
+    so the timeout/kill code path is covered only by the predicate
+    executions every join performs (exit 0 and exit 1 below) and by the
+    `--self-test` comparison, not by a dedicated timed-out fixture.
+
+    Both sides run with `CONTINUUM_MIRROR=0` and
+    `CONTINUUM_KERNEL_PACKAGE` pointing at an empty directory, and without
+    `SUBSTRATE_CAPTURE_TOOLS`, as in `RunnerParity`: the no-plane host
+    state under which the script's runner does not mirror and sends no
+    receipt, matching the port.
+    """
+
+    PLAYBOOKS = {
+        "bug-fix": "plugins/pstack/skills/poteto-mode/playbooks/bug-fix.md",
+        "feature": "plugins/pstack/skills/poteto-mode/playbooks/feature.md",
+        "babysit": "plugins/pstack/skills/poteto-mode/playbooks/babysit.md",
+        "multi-a": "plugins/pstack/skills/poteto-mode/playbooks/multi-a.md",
+        "multi-b": "plugins/pstack/skills/poteto-mode/playbooks/multi-b.md",
+    }
+
+    ASSIGNMENT = {
+        "goal": "ship the thing",
+        "units": [
+            {"id": "u1", "task": "alpha fix the crash", "tool": None, "verify": "exit 0"},
+            {"id": "u2", "task": "beta build the feature", "tool": None, "verify": "exit 0"},
+            {"id": "u3", "task": "gamma watch the pr", "tool": None, "verify": "exit 0"},
+        ],
+    }
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.sides = (self.base / "py", self.base / "rs")
+        sys.path.insert(0, str(SCRIPTS))
+        import fanout_dispatch as fanout_module
+        import runner as runner_module
+
+        registry = fanout_module._fixture_registry()
+        registry["cue_namespace"] = runner_module._fixture_registry()["cue_namespace"]
+        for tool in registry["tools"]:
+            if tool["name"] == "no-leg":
+                # A declared artefact leg, so the registry validates; the
+                # tool still declares no steps playbook, so units park.
+                tool["verification"]["artefacts"] = [self.PLAYBOOKS["bug-fix"]]
+        registry["tools"].append(
+            {
+                "name": "delta-multi",
+                "kind": "task",
+                "suite_entry": None,
+                "workflow": "delta-multi workflow",
+                "subagent": "single worker",
+                "skills": [],
+                "cues": [[r"\bdelta multi\b", 5, "capability"]],
+                "verification": {
+                    "playbooks": [self.PLAYBOOKS["multi-a"], self.PLAYBOOKS["multi-b"]],
+                    "artefacts": [],
+                    "done_check": "delta-multi done",
+                    "ww_task": None,
+                },
+                "termination": "delta-multi terminates",
+                "failure": "delta-multi parks",
+                "coverage": "covered",
+                "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md"},
+                "state_dir": ".gsd/delta-multi",
+            }
+        )
+        self.registry = self.base / "registry.json"
+        self.registry.write_text(json.dumps(registry, indent=2) + "\n", encoding="utf-8")
+        (self.base / "no-plane").mkdir()
+        for side in self.sides:
+            repo = side / "repo"
+            for name, rel in self.PLAYBOOKS.items():
+                path = repo / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"### {name}\n\n1. Do the {name} step.\n", encoding="utf-8")
+
+    def env(self) -> dict[str, str]:
+        env = dict(os.environ)
+        env["CONTINUUM_MIRROR"] = "0"
+        env["CONTINUUM_KERNEL_PACKAGE"] = str(self.base / "no-plane")
+        env.pop("SUBSTRATE_CAPTURE_TOOLS", None)
+        return env
+
+    def commands(self) -> tuple[list[str], list[str]]:
+        return (
+            [sys.executable, str(SCRIPTS / "fanout_dispatch.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "fanout-dispatch"],
+        )
+
+    def norm(self, data: bytes, side: Path) -> bytes:
+        data = data.replace(str(side).encode(), b"SIDE")
+        data = re.sub(rb"fanout-\d{8}T\d{6}Z-[0-9a-f]{8}", b"fanout-ID", data)
+        data = re.sub(rb"run-\d{8}T\d{6}Z-[0-9a-f]{8}", b"run-ID", data)
+        data = re.sub(rb'"at": "[^"]*"', b'"at": "T"', data)
+        data = re.sub(rb'"ts":\s*(?:"[^"]*"|[^,}\n]+)', b'"ts": 0', data)
+        return re.sub(
+            rb'"fanout_verify_sha256": "[0-9a-f]{64}"',
+            b'"fanout_verify_sha256": "D"',
+            data,
+        )
+
+    def held(self, side: Path) -> dict[str, tuple[int, bytes]]:
+        def key(path: Path) -> str:
+            text = str(path.relative_to(side))
+            text = re.sub(r"fanout-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}", "fanout-ID", text)
+            return re.sub(r"run-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}", "run-ID", text)
+
+        # Two fanouts in one scenario normalise to the same keys (event
+        # logs, same-tool run records): suffix the repeats in creation
+        # order, which is the same on both sides.
+        entries = [(key(path), path) for path in sorted(side.rglob("*")) if path.is_file() and not path.is_symlink()]
+        entries.sort(key=lambda item: (item[0], item[1].stat().st_mtime_ns))
+        out: dict[str, tuple[int, bytes]] = {}
+        seen: dict[str, int] = {}
+        for name, path in entries:
+            seen[name] = seen.get(name, 0) + 1
+            unique = name if seen[name] == 1 else f"{name}#{seen[name]}"
+            out[unique] = (path.stat().st_mode, self.norm(path.read_bytes(), side))
+        return out
+
+    def run_both(
+        self, args: list[str], given: dict[Path, list[str]] | None = None
+    ) -> tuple[subprocess.CompletedProcess[bytes], subprocess.CompletedProcess[bytes]]:
+        results = []
+        for command, side in zip(self.commands(), self.sides):
+            full = given[side] if given else [*command, *args]
+            results.append(subprocess.run(full, cwd=side, capture_output=True, env=self.env()))
+        return results[0], results[1]
+
+    def assert_same(self, *args: str, given: dict[Path, list[str]] | None = None) -> tuple[int, bytes]:
+        python, ported = self.run_both(list(args), given)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(
+            self.norm(ported.stdout, self.sides[1]),
+            self.norm(python.stdout, self.sides[0]),
+            args,
+        )
+        self.assertEqual(
+            self.norm(ported.stderr, self.sides[1]),
+            self.norm(python.stderr, self.sides[0]),
+            args,
+        )
+        self.assertEqual(self.held(self.sides[1]), self.held(self.sides[0]), args)
+        return ported.returncode, ported.stdout
+
+    def say(self, *args: str) -> tuple[int, bytes]:
+        return self.assert_same("--repo", "repo", "--registry", str(self.registry), *args)
+
+    def paired(self, steps: list[Any]) -> list[tuple[int, bytes]]:
+        """Run one scenario on both sides, each with its own fanout id.
+
+        A step is a list of fanout arguments (after `--repo` / `--registry`);
+        `"{fid}"` in an argument or a written file is replaced by the fanout
+        id that side's first dispatch minted. A step may instead be
+        `("write", name, value, args)` — write `value` (a dict as JSON, or
+        raw text) to `name` on that side, then run `args` — or
+        `("strip", [keys], args)`, which removes `keys` from every run
+        record on that side before running `args`, or `("tamper", args)`,
+        which rewrites the manifest's first unit `verify` to `exit 1`
+        before running `args`. Every step's exit code, stdout and stderr
+        must match across sides, and so must the final trees.
+        """
+        per_side: list[list[subprocess.CompletedProcess[bytes] | None]] = []
+        for command, side in zip(self.commands(), self.sides):
+            fanout_id: str | None = getattr(self, "_fids", {}).get(side)
+            results: list[subprocess.CompletedProcess[bytes] | None] = []
+            for step in steps:
+                args: list[str]
+                if step and step[0] == "write":
+                    _, name, value, args = step
+                    text = json.dumps(value, indent=2) + "\n" if isinstance(value, (dict, list)) else value
+                    (side / name).write_text(text.replace("{fid}", fanout_id or ""), encoding="utf-8")
+                    if not args:
+                        results.append(None)
+                        continue
+                elif step and step[0] == "strip":
+                    _, keys, args = step
+                    for record_path in sorted((side / "repo" / ".gsd").glob("*/runs/*.json")):
+                        record = json.loads(record_path.read_text(encoding="utf-8"))
+                        for key in keys:
+                            record.pop(key, None)
+                        record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+                elif step and step[0] == "tamper":
+                    _, args = step
+                    manifest_path = side / "repo" / ".gsd" / "fanout-dispatch" / (fanout_id or "") / "manifest.json"
+                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    manifest["units"][0]["verify"] = "exit 1"
+                    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                else:
+                    args = step
+                args = [a.replace("{fid}", fanout_id or "") for a in args]
+                proc = subprocess.run(
+                    [
+                        *command,
+                        "--repo",
+                        "repo",
+                        "--registry",
+                        str(self.registry),
+                        *args,
+                    ],
+                    cwd=side,
+                    capture_output=True,
+                    env=self.env(),
+                )
+                found = re.search(rb"fanout-\d{8}T\d{6}Z-[0-9a-f]{8}", proc.stdout)
+                if found:
+                    fanout_id = found.group().decode()
+                    self._fids = {**getattr(self, "_fids", {}), side: fanout_id}
+                results.append(proc)
+            per_side.append(results)
+        python = [proc for proc in per_side[0] if proc is not None]
+        ported = [proc for proc in per_side[1] if proc is not None]
+        self.last_stderr = []
+        for py, rs in zip(python, ported):
+            self.assertEqual(rs.returncode, py.returncode, (rs.args, rs.stderr, py.stderr))
+            self.assertEqual(self.norm(rs.stdout, self.sides[1]), self.norm(py.stdout, self.sides[0]))
+            self.assertEqual(self.norm(rs.stderr, self.sides[1]), self.norm(py.stderr, self.sides[0]))
+            self.last_stderr.append(rs.stderr)
+        self.assertEqual(self.held(self.sides[1]), self.held(self.sides[0]))
+        return [(proc.returncode, proc.stdout) for proc in ported]
+
+    def verdict(self, leg: str, command: str = "exit 0", result: str = "pass") -> dict[str, Any]:
+        return {
+            "leg": leg,
+            "result": result,
+            "checks": [{"name": "verify", "evidence": {"command": command, "exit_code": 0}}],
+        }
+
+    def results_for(self, units: list[tuple[str, str]]) -> dict[str, Any]:
+        return {
+            "fanout_id": "{fid}",
+            "results": [{"id": uid, "verdict": self.verdict(self.PLAYBOOKS[leg])} for uid, leg in units],
+        }
+
+    def test_self_test(self) -> None:
+        code, _ = self.assert_same("--self-test")
+        self.assertEqual(code, 0)
+
+    def test_help_and_usage(self) -> None:
+        for args in [
+            ("--help",),
+            ("-h",),
+            ("plan", "--help"),
+            ("dispatch", "--help"),
+            ("join", "--help"),
+        ]:
+            with self.subTest(args=args):
+                code, _ = self.assert_same(*args)
+                self.assertEqual(code, 0)
+        for args in [
+            (),
+            ("bogus",),
+            ("plan",),
+            ("join", "--fanout", "x"),
+            ("--repo",),
+            ("--bogus",),
+            ("plan", "--assignment"),
+            ("--self-test=1",),
+            ("dispatch", "--assignment", "a", "--bogus"),
+        ]:
+            with self.subTest(args=args):
+                code, _ = self.assert_same(*args)
+                self.assertEqual(code, 2)
+        python, ported = self.run_both(
+            ["--repo", "nope", "--registry", str(self.registry), "plan", "--assignment", "a.json"]
+        )
+        self.assertEqual(ported.returncode, python.returncode)
+        self.assertEqual(ported.returncode, 2)
+        self.assertEqual(ported.stderr, python.stderr)
+        self.assertIn(b"repo is not a directory: nope", ported.stderr)
+        self.assertEqual(self.held(self.sides[1]), self.held(self.sides[0]))
+
+    def test_plan_valid_zero_writes(self) -> None:
+        repo_before = [{k: v for k, v in self.held(side).items() if k.startswith("repo/")} for side in self.sides]
+        results = self.paired(
+            [
+                ("write", "assignment.json", self.ASSIGNMENT, ["plan", "--assignment", "assignment.json"]),
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0])
+        repo_after = [{k: v for k, v in self.held(side).items() if k.startswith("repo/")} for side in self.sides]
+        self.assertEqual(repo_after, repo_before)
+
+    def test_plan_parked_units(self) -> None:
+        assignment = {
+            "goal": "g",
+            "units": [
+                {"id": "p1", "task": "no leg work", "tool": "no-leg"},
+                {"id": "p2", "task": "frobnicate", "tool": None},
+                {"id": "p3", "task": "alpha fix one", "tool": None},
+                {"id": "p4", "task": "alpha fix two", "tool": None},
+            ],
+        }
+        results = self.paired([("write", "assignment.json", assignment, ["plan", "--assignment", "assignment.json"])])
+        self.assertEqual([code for code, _ in results], [1])
+        out = results[0][1]
+        self.assertIn(b"no single steps-playbook leg", out)
+        self.assertIn(b"no confident subcommand (router fallback)", out)
+        self.assertIn(b"same-tool collision with unit p3 (alpha-fix)", out)
+
+    def test_dispatch_and_join(self) -> None:
+        results = self.paired(
+            [
+                ("write", "assignment.json", self.ASSIGNMENT, ["dispatch", "--assignment", "assignment.json"]),
+                (
+                    "write",
+                    "results.json",
+                    self.results_for([("u1", "bug-fix"), ("u2", "feature"), ("u3", "babysit")]),
+                    ["join", "--fanout", "{fid}", "--results", "results.json"],
+                ),
+                # Idempotent re-join: done runs are reported done, untouched.
+                ["join", "--fanout", "{fid}", "--results", "results.json"],
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 0, 0])
+        self.assertIn(b"run already done (idempotent re-join)", results[2][1])
+
+    def test_dispatch_digest_is_the_scripts(self) -> None:
+        """The record digest is sha256 over the script's exact blob."""
+        self.paired(
+            [
+                ("write", "assignment.json", self.ASSIGNMENT, ["dispatch", "--assignment", "assignment.json"]),
+            ]
+        )
+        for side in self.sides:
+            manifest_path = next((side / "repo" / ".gsd" / "fanout-dispatch").glob("*/manifest.json"))
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            fanout_id = manifest["fanout_id"]
+            for unit in manifest["units"]:
+                record = json.loads(
+                    (side / "repo" / ".gsd" / unit["tool"] / "runs" / f"{unit['run_id']}.json").read_text(
+                        encoding="utf-8"
+                    )
+                )
+                blob = json.dumps([fanout_id, unit["id"], unit["verify"]], sort_keys=True)
+                self.assertEqual(
+                    record["fanout_verify_sha256"],
+                    hashlib.sha256(blob.encode("utf-8")).hexdigest(),
+                )
+                self.assertEqual(record["fanout_unit"], [fanout_id, unit["id"]])
+
+    def test_dispatch_dry_run_zero_writes(self) -> None:
+        before = [{k: v for k, v in self.held(side).items() if k.startswith("repo/")} for side in self.sides]
+        results = self.paired(
+            [
+                (
+                    "write",
+                    "assignment.json",
+                    self.ASSIGNMENT,
+                    ["dispatch", "--assignment", "assignment.json", "--dry-run"],
+                ),
+                ["dispatch", "--assignment", "assignment.json", "--dry-run"],
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 0])
+        self.assertEqual(results[0][1], results[1][1])  # byte-identical re-run
+        after = [{k: v for k, v in self.held(side).items() if k.startswith("repo/")} for side in self.sides]
+        self.assertEqual(after, before)
+
+    def test_dispatch_live_holder_blocked(self) -> None:
+        other = {
+            "goal": "g",
+            "units": [{"id": "w1", "task": "alpha fix more", "tool": None, "verify": "exit 0"}],
+        }
+        results = self.paired(
+            [
+                ("write", "assignment.json", self.ASSIGNMENT, ["dispatch", "--assignment", "assignment.json"]),
+                ("write", "other.json", other, ["dispatch", "--assignment", "other.json"]),
+                ["dispatch", "--assignment", "other.json", "--dry-run"],
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 1, 1])
+        self.assertIn(b"same-tool live holder", results[1][1])
+        self.assertIn(b"same-tool live holder", results[2][1])
+
+    def test_join_failing_predicate_and_bad_verdict(self) -> None:
+        failing = {
+            "goal": "g",
+            "units": [{"id": "t2", "task": "beta build failing predicate", "tool": None, "verify": "exit 1"}],
+        }
+        results = self.paired(
+            [
+                ("write", "assignment.json", failing, ["dispatch", "--assignment", "assignment.json"]),
+                (
+                    "write",
+                    "results.json",
+                    self.results_for([("t2", "feature")]),
+                    ["join", "--fanout", "{fid}", "--results", "results.json"],
+                ),
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 1])
+        self.assertIn(b"verification predicate exit 1 (not 0)", results[1][1])
+
+        bad = {
+            "goal": "g",
+            "units": [{"id": "v1", "task": "gamma watch again", "tool": None, "verify": "exit 0"}],
+        }
+        bad_results = {
+            "fanout_id": "{fid}",
+            "results": [
+                {
+                    "id": "v1",
+                    "verdict": {
+                        "leg": self.PLAYBOOKS["babysit"],
+                        "result": "fail",
+                        "checks": [{"name": "x", "evidence": {"artefact": "nope"}}],
+                    },
+                }
+            ],
+        }
+        # The gamma slot is still free (t2 used beta-build); a fresh fanout
+        # on the same sides is fine.
+        results = self.paired(
+            [
+                ("write", "bad.json", bad, ["dispatch", "--assignment", "bad.json"]),
+                (
+                    "write",
+                    "bad-results.json",
+                    bad_results,
+                    ["join", "--fanout", "{fid}", "--results", "bad-results.json"],
+                ),
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 1])
+        self.assertIn(b"verdict result must be 'pass'", results[1][1])
+
+    def test_join_no_result_and_missing_steps(self) -> None:
+        empty = {"fanout_id": "{fid}", "results": []}
+        results = self.paired(
+            [
+                ("write", "assignment.json", self.ASSIGNMENT, ["dispatch", "--assignment", "assignment.json"]),
+                ("write", "results.json", empty, ["join", "--fanout", "{fid}", "--results", "results.json"]),
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 1])
+        self.assertIn(b"no verdict supplied for this unit", results[1][1])
+
+        no_checks = {
+            "fanout_id": "{fid}",
+            "results": [
+                {
+                    "id": "u1",
+                    "verdict": {"leg": self.PLAYBOOKS["bug-fix"], "result": "pass", "checks": []},
+                },
+                {"id": "u2", "verdict": self.verdict(self.PLAYBOOKS["feature"])},
+                {"id": "u3", "verdict": self.verdict(self.PLAYBOOKS["babysit"])},
+            ],
+        }
+        results = self.paired(
+            [
+                (
+                    "write",
+                    "no-checks.json",
+                    no_checks,
+                    ["join", "--fanout", "{fid}", "--results", "no-checks.json"],
+                ),
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [1])
+        self.assertIn(b"verdict must carry at least one check", results[0][1])
+
+    def test_join_digest_mismatch_before_completion(self) -> None:
+        single = {
+            "goal": "g",
+            "units": [{"id": "d1", "task": "alpha fix the crash", "tool": None, "verify": "exit 0"}],
+        }
+        results = self.paired(
+            [
+                ("write", "assignment.json", single, ["dispatch", "--assignment", "assignment.json"]),
+                ("write", "results.json", self.results_for([("d1", "bug-fix")]), []),
+                ("tamper", ["join", "--fanout", "{fid}", "--results", "results.json"]),
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 1])
+        self.assertIn(
+            b"manifest verify predicate differs from the one recorded at dispatch",
+            results[1][1],
+        )
+
+    def test_join_pre_binding_accept_unverified(self) -> None:
+        single = {
+            "goal": "g",
+            "units": [{"id": "d1", "task": "alpha fix the crash", "tool": None, "verify": "exit 0"}],
+        }
+        results = self.paired(
+            [
+                ("write", "assignment.json", single, ["dispatch", "--assignment", "assignment.json"]),
+                ("write", "results.json", self.results_for([("d1", "bug-fix")]), []),
+                # Digest stripped, binding kept: not a pre-binding record,
+                # refused even with --accept-unverified.
+                (
+                    "strip",
+                    ["fanout_verify_sha256"],
+                    ["join", "--fanout", "{fid}", "--results", "results.json", "--accept-unverified"],
+                ),
+                # Both binding fields stripped: a pre-binding record, still
+                # refused without the flag.
+                (
+                    "strip",
+                    ["fanout_unit"],
+                    ["join", "--fanout", "{fid}", "--results", "results.json"],
+                ),
+                ["join", "--fanout", "{fid}", "--results", "results.json", "--accept-unverified"],
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 1, 1, 0])
+        self.assertIn(b"WARNING: --accept-unverified: unit d1", self.last_stderr[-1])
+
+    def test_join_unknown_fanout(self) -> None:
+        results = self.paired(
+            [
+                (
+                    "write",
+                    "results.json",
+                    {"fanout_id": "fanout-20260101T000000Z-deadbeef", "results": []},
+                    ["join", "--fanout", "fanout-20260101T000000Z-deadbeef", "--results", "results.json"],
+                ),
+                (
+                    "write",
+                    "results2.json",
+                    {"fanout_id": "nope", "results": []},
+                    ["join", "--fanout", "nope", "--results", "results2.json"],
+                ),
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [2, 2])
+
+    def test_join_results_mismatch(self) -> None:
+        wrong = {"fanout_id": "fanout-20260101T000000Z-deadbeef", "results": []}
+        results = self.paired(
+            [
+                ("write", "assignment.json", self.ASSIGNMENT, ["dispatch", "--assignment", "assignment.json"]),
+                (
+                    "write",
+                    "results.json",
+                    wrong,
+                    ["join", "--fanout", "{fid}", "--results", "results.json"],
+                ),
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 2])
+        self.assertIn(b"results.fanout_id does not match", self.last_stderr[-1])
+
+    def test_invalid_assignments(self) -> None:
+        cases = [
+            {"goal": "", "units": []},
+            {"goal": "g", "units": [{"id": "BAD", "task": "t"}]},
+            {"goal": "g", "units": [{"id": "a", "task": "t"}, {"id": "a", "task": "t"}]},
+            {"goal": "g", "units": [{"id": "x", "task": "t", "tool": "no-such"}]},
+            {"goal": "g", "units": [{"id": "x", "task": "t", "verify": 5}]},
+            {"goal": "g", "units": [{"id": "x", "task": "t", "verify": []}]},
+            {"goal": "g", "units": "nope"},
+            ["not", "an", "object"],
+        ]
+        for index, assignment in enumerate(cases):
+            with self.subTest(index=index):
+                results = self.paired(
+                    [
+                        (
+                            "write",
+                            f"bad{index}.json",
+                            assignment,
+                            ["plan", "--assignment", f"bad{index}.json"],
+                        )
+                    ]
+                )
+                self.assertEqual([code for code, _ in results], [2])
+
+    def test_multi_workbook_unit(self) -> None:
+        multi = {
+            "goal": "g",
+            "units": [{"id": "m1", "task": "delta multi the thing", "tool": None, "verify": ["exit 0", "exit 0"]}],
+        }
+        results = self.paired(
+            [
+                ("write", "assignment.json", multi, ["dispatch", "--assignment", "assignment.json"]),
+                (
+                    "write",
+                    "results.json",
+                    {
+                        "fanout_id": "{fid}",
+                        "results": [{"id": "m1", "verdict": self.verdict(self.PLAYBOOKS["multi-a"])}],
+                    },
+                    ["join", "--fanout", "{fid}", "--results", "results.json"],
+                ),
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 0])
+        self.assertIn(b'"steps"', results[1][1])
+        # A single-string verify for a two-workbook tool parks the unit.
+        parked_multi = {
+            "goal": "g",
+            "units": [{"id": "m2", "task": "delta multi again", "tool": None, "verify": "exit 0"}],
+        }
+        results = self.paired([("write", "multi2.json", parked_multi, ["plan", "--assignment", "multi2.json"])])
+        self.assertEqual([code for code, _ in results], [1])
+        self.assertIn(b"verify must be a list of 2 predicates", results[0][1])
 
 
 if __name__ == "__main__":
