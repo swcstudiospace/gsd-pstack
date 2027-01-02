@@ -52,14 +52,14 @@ kept as the fallback everywhere else?
 
 ## Verification
 
-- `tests/test_gsd_switch.py` (new, 20 test methods): binding
+- `tests/test_gsd_switch.py` (new, 21 test methods): binding
   validation, binary `--help` surface cross-check, the resolution
   matrix (switched / unswitched / non-x86_64 / binary absent /
   host-mismatched switch data / Python-only arguments / `GSD_BIN`
   naming rules), switch-record well-formedness (a switched port must
   show gsd faster than Python), the malformed-switch CLI behaviour,
   and the whole-suite fallback with no binary present. All pass.
-- `tool_registry.py --self-test`: 34 checks OK. `catalog_lint.py`:
+- `tool_registry.py --self-test`: 38 checks OK. `catalog_lint.py`:
   registry in sync (79 tools) with the new field present.
 - Full parity corpus at this head: Python 3.12 — **296 tests, exit 0**
   (test_rust_parity + test_rattle_parity + test_kernel_parity).
@@ -101,7 +101,24 @@ the UTC/AEDT basis stated at the top of this summary. F-5 (Python-only
 flags reached the binary): argument-aware resolution, above. F-6
 (malformed switch file traceback): CLI exits 1 with a message, plus a
 test. F-7 (`GSD_BIN` trusted blindly): honoured only for a file named
-`gsd`. F-8 (test count): corrected above (20 methods).
+`gsd`. F-8 (test count): corrected above (21 methods).
+
+## Review round 2 (PR #352) — dispositions
+
+F-6 closed by the reviewer. F-9 (the resolver must depend on the
+equivalence evidence, not just cite it): `resolve_entry_point` now
+honours `switched` only when the switch record carries `parity` and
+`measured_commit` — a record without them switches nothing, pinned
+by tests. F-10 (protection only when args are passed; `--flag=value`
+forms bypassed it): argument matching now accepts the `=` form, and
+unknown arguments are conservative — `args=None` (the `--resolve`
+default when `--resolve-args` is absent) resolves to Python, since
+every port has a Python-only surface. F-11 (bridge default change
+fails silently for legacy environments): the bridge probes the
+legacy 18000 endpoint once after a failure when neither env var is
+set, switches to it, and warns on stderr. F-12 (count): 21 methods,
+recounted from the file. F-4: the record also carries
+`measured_at_local` (2027-01-03 AEDT) beside the UTC stamp.
 
 ## Open question carried from phase 102, dispositioned
 

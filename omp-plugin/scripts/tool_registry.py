@@ -447,6 +447,16 @@ def load_switch_data(path: Path) -> dict[str, Any]:
     return data
 
 
+def _switch_evidence_on_record(switch: dict[str, Any]) -> bool:
+    """The switch data must carry its equivalence evidence: a `parity`
+    reference (the corpus that proves the ports' outputs identical) and
+    the `measured_commit` the timings and the corpus verdict belong to.
+    A record without them switches nothing."""
+    parity = switch.get("parity")
+    commit = switch.get("measured_commit")
+    return isinstance(parity, str) and bool(parity) and isinstance(commit, str) and bool(commit)
+
+
 def find_gsd_binary(repo: Path, env: Mapping[str, str] | None = None) -> Path | None:
     """The gsd binary to run, or None. GSD_BIN names it explicitly;
     otherwise the release build of the checkout whose registry this is.
@@ -476,7 +486,7 @@ def resolve_entry_point(
     system: str | None = None,
     machine: str | None = None,
     hostname: str | None = None,
-    args: Sequence[str] = (),
+    args: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """The command a caller runs for one tool record.
 
@@ -489,8 +499,15 @@ def resolve_entry_point(
     run only sets where the port measured faster than the script — the
     host is the host the switch data was measured on (a `host` field in
     the switch data binds the decision to that host; timings measured
-    elsewhere are not evidence here), and the caller's `args` carry no
-    Python-only flag for the tool (see PYTHON_ONLY_FLAGS).
+    elsewhere are not evidence here), the switch data carries its
+    equivalence evidence (`parity` and `measured_commit`: a record
+    without them switches nothing — timings alone never route a caller
+    to a port whose output equivalence is not on record), and the
+    caller's `args` carry no Python-only flag for the tool (see
+    PYTHON_ONLY_FLAGS). `args=None` means the caller's arguments are
+    unknown: every port has a Python-only surface (`--self-test`), so
+    unknown arguments resolve to Python — a caller that knows its
+    arguments passes them, an empty sequence for a bare invocation.
     """
     entry_point = dict(tool["entry_point"])
     ref = entry_point["ref"]
@@ -516,11 +533,17 @@ def resolve_entry_point(
         hostname = socket.gethostname() if hostname is None else hostname
         if hostname != expected_host:
             return resolved
+    if not _switch_evidence_on_record(switch):
+        return resolved
     entry = (switch.get("entries") or {}).get(sub)
     if not isinstance(entry, dict) or entry.get("switched") is not True:
         return resolved
     python_only = PYTHON_ONLY_FLAGS_ALL + PYTHON_ONLY_FLAGS.get(sub, ())
-    if any(flag in args for flag in python_only):
+    if args is None:
+        # Arguments unknown: every port has a Python-only surface, so
+        # the conservative resolution is the script.
+        return resolved
+    if any(token == flag or token.startswith(flag + "=") for token in args for flag in python_only):
         return resolved
     binary = find_gsd_binary(repo, env)
     if binary is None:
@@ -684,17 +707,28 @@ def self_test() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
         tool = good_gsd["tools"][0]
-        switched = {"entries": {"harness-drift": {"switched": True}}}
+        switched = {
+            "parity": "fixture parity corpus reference",
+            "measured_commit": "fixture-commit",
+            "entries": {"harness-drift": {"switched": True}},
+        }
         unswitched = {"entries": {"harness-drift": {"switched": False}}}
         binary = repo / GSD_BIN_REL
         binary.parent.mkdir(parents=True)
         binary.write_text("#!/bin/sh\n", encoding="utf-8")
         binary.chmod(0o755)
-        resolved = resolve_entry_point(tool, repo, switch=switched, env={}, system="Linux", machine="x86_64")
+        resolved = resolve_entry_point(tool, repo, switch=switched, env={}, system="Linux", machine="x86_64", args=[])
         check(
             resolved["via"] == "gsd" and resolved["command"] == [str(binary), "harness-drift"],
             "switched port with binary resolves to gsd",
         )
+        resolved = resolve_entry_point(tool, repo, switch=switched, env={}, system="Linux", machine="x86_64")
+        check(resolved["via"] == "python", "unknown arguments resolve to python (every port has a Python-only surface)")
+        no_evidence = {"entries": {"harness-drift": {"switched": True}}}
+        resolved = resolve_entry_point(
+            tool, repo, switch=no_evidence, env={}, system="Linux", machine="x86_64", args=[]
+        )
+        check(resolved["via"] == "python", "switch data without parity evidence switches nothing")
         resolved = resolve_entry_point(tool, repo, switch=unswitched, env={}, system="Linux", machine="x86_64")
         check(resolved["via"] == "python", "unswitched port stays on python")
         resolved = resolve_entry_point(tool, repo, switch=switched, env={}, system="Darwin", machine="arm64")
@@ -704,19 +738,38 @@ def self_test() -> int:
         check(resolved["via"] == "python", "missing binary falls back to python")
         binary.write_text("#!/bin/sh\n", encoding="utf-8")
         binary.chmod(0o755)
-        host_bound = {"host": "measure-host", "entries": {"harness-drift": {"switched": True}}}
+        host_bound = {
+            "host": "measure-host",
+            "parity": "fixture parity corpus reference",
+            "measured_commit": "fixture-commit",
+            "entries": {"harness-drift": {"switched": True}},
+        }
         resolved = resolve_entry_point(
-            tool, repo, switch=host_bound, env={}, system="Linux", machine="x86_64", hostname="other-host"
+            tool, repo, switch=host_bound, env={}, system="Linux", machine="x86_64", hostname="other-host", args=[]
         )
         check(resolved["via"] == "python", "switch data measured on another host switches nothing here")
         resolved = resolve_entry_point(
-            tool, repo, switch=host_bound, env={}, system="Linux", machine="x86_64", hostname="measure-host"
+            tool, repo, switch=host_bound, env={}, system="Linux", machine="x86_64", hostname="measure-host", args=[]
         )
         check(resolved["via"] == "gsd", "switch data applies on the host it was measured on")
         resolved = resolve_entry_point(
             tool, repo, switch=switched, env={}, system="Linux", machine="x86_64", args=["--self-test"]
         )
         check(resolved["via"] == "python", "a Python-only flag resolves to the script")
+        resolved = resolve_entry_point(
+            tool,
+            repo,
+            switch=switched,
+            env={},
+            system="Linux",
+            machine="x86_64",
+            args=["--write-consolidation-map=/tmp/x.json"],
+        )
+        check(resolved["via"] == "gsd", "a flag belonging to another tool does not block this one")
+        resolved = resolve_entry_point(
+            tool, repo, switch=switched, env={}, system="Linux", machine="x86_64", args=["--self-test=1"]
+        )
+        check(resolved["via"] == "python", "the --flag=value form of a Python-only flag also resolves to the script")
         impostor = repo / "not-gsd"
         impostor.write_text("#!/bin/sh\n", encoding="utf-8")
         impostor.chmod(0o755)
@@ -766,9 +819,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--resolve-args",
-        default="",
-        help="whitespace-separated arguments the caller intends to pass (with --resolve); "
-        "a Python-only flag resolves to the Python script",
+        default=None,
+        help="whitespace-separated arguments the caller intends to pass (with --resolve; "
+        "an empty value means a bare invocation). Without it the arguments are unknown "
+        "and the resolution is conservative: the Python script. A Python-only flag "
+        "in the arguments also resolves to the Python script",
     )
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
@@ -795,7 +850,11 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         record = json.loads(json.dumps(tool))
         try:
-            record["entry_point"] = resolve_entry_point(record, args.repo, args=args.resolve_args.split())
+            record["entry_point"] = resolve_entry_point(
+                record,
+                args.repo,
+                args=None if args.resolve_args is None else args.resolve_args.split(),
+            )
         except ValueError as exc:
             print(str(exc))
             return 1

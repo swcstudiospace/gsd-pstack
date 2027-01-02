@@ -106,7 +106,11 @@ class ResolutionMatrix(unittest.TestCase):
         self.binary.parent.mkdir(parents=True)
         self.binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         self.binary.chmod(0o755)
-        self.switched = {"entries": {"harness-drift": {"switched": True, "python_ms": 120, "gsd_ms": 12}}}
+        self.switched = {
+            "parity": "fixture parity corpus reference",
+            "measured_commit": "fixture-commit",
+            "entries": {"harness-drift": {"switched": True, "python_ms": 120, "gsd_ms": 12}},
+        }
         self.unswitched = {"entries": {"harness-drift": {"switched": False, "python_ms": 90, "gsd_ms": 120}}}
 
     def tearDown(self) -> None:
@@ -116,6 +120,7 @@ class ResolutionMatrix(unittest.TestCase):
         kw.setdefault("env", {})
         kw.setdefault("system", "Linux")
         kw.setdefault("machine", "x86_64")
+        kw.setdefault("args", [])
         return cast("dict[str, Any]", tool_registry.resolve_entry_point(self.tool, self.repo, **kw))
 
     def test_switched_with_binary_resolves_to_gsd(self) -> None:
@@ -159,7 +164,7 @@ class ResolutionMatrix(unittest.TestCase):
         self.assertEqual(resolved["via"], "python")
 
     def test_switch_data_from_another_host_switches_nothing(self) -> None:
-        host_bound = {"host": "measure-host", "entries": self.switched["entries"]}
+        host_bound = {**self.switched, "host": "measure-host"}
         resolved = self.resolve(switch=host_bound, hostname="other-host")
         self.assertEqual(resolved["via"], "python")
         resolved = self.resolve(switch=host_bound, hostname="measure-host")
@@ -169,15 +174,35 @@ class ResolutionMatrix(unittest.TestCase):
         resolved = self.resolve(switch=self.switched, args=["--self-test"])
         self.assertEqual(resolved["via"], "python")
         planning_health = next(t for t in code_tools() if t["name"] == "planning-health")
+        evidence = {"parity": "fixture parity corpus reference", "measured_commit": "fixture-commit"}
         resolved = tool_registry.resolve_entry_point(
             planning_health,
             self.repo,
-            switch={"entries": {"planning-health": {"switched": True}}},
+            switch={**evidence, "entries": {"planning-health": {"switched": True}}},
             env={},
             system="Linux",
             machine="x86_64",
             args=["--write-consolidation-map"],
         )
+        self.assertEqual(resolved["via"], "python")
+        resolved = tool_registry.resolve_entry_point(
+            planning_health,
+            self.repo,
+            switch={**evidence, "entries": {"planning-health": {"switched": True}}},
+            env={},
+            system="Linux",
+            machine="x86_64",
+            args=["--write-consolidation-map=/tmp/map.json"],
+        )
+        self.assertEqual(resolved["via"], "python")
+
+    def test_unknown_arguments_fall_back(self) -> None:
+        resolved = self.resolve(switch=self.switched, args=None)
+        self.assertEqual(resolved["via"], "python")
+
+    def test_switch_data_without_equivalence_evidence_switches_nothing(self) -> None:
+        bare = {"entries": self.switched["entries"]}
+        resolved = self.resolve(switch=bare)
         self.assertEqual(resolved["via"], "python")
 
     def test_unbound_tool_always_python(self) -> None:
@@ -192,6 +217,10 @@ class SwitchData(unittest.TestCase):
     def test_committed_switch_data_is_well_formed(self) -> None:
         data = tool_registry.load_switch_data(ROOT / tool_registry.SWITCH_REL)
         self.assertIn("entries", data)
+        # The evidence the resolver depends on must be on record (F-9/F-4/F-1).
+        self.assertTrue(data.get("parity"))
+        self.assertTrue(data.get("measured_commit"))
+        self.assertTrue((data.get("host") or {}).get("hostname"))
         known = set(tool_registry.GSD_SUBCOMMANDS)
         for name, entry in data["entries"].items():
             self.assertIn(name, known)
