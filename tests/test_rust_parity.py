@@ -5495,10 +5495,15 @@ class SkillChainsParity(unittest.TestCase):
 
     def test_check_manifest_shapes(self) -> None:
         self.fixture()
-        for raw in ("[]", '"text"', "{not json", '{"schema_version": 2, "max_depth": 2, "entries": []}',
-                    '{"schema_version": 1, "max_depth": -1, "entries": []}',
-                    '{"schema_version": 1, "max_depth": 2, "entries": {}}',
-                    '{"schema_version": 1, "max_depth": 2, "entries": [], "bogus": 1}'):
+        for raw in (
+            "[]",
+            '"text"',
+            "{not json",
+            '{"schema_version": 2, "max_depth": 2, "entries": []}',
+            '{"schema_version": 1, "max_depth": -1, "entries": []}',
+            '{"schema_version": 1, "max_depth": 2, "entries": {}}',
+            '{"schema_version": 1, "max_depth": 2, "entries": [], "bogus": 1}',
+        ):
             with self.subTest(raw=raw):
                 self.manifest(raw)
                 self.assertEqual(self.check().returncode, 1)
@@ -5606,9 +5611,7 @@ class SkillChainsParity(unittest.TestCase):
 
     def test_resolve_bad_point(self) -> None:
         self.fixture()
-        done = self.assert_same(
-            "resolve", "--subcommand", "alpha", "--point", "whenever", "--repo", str(self.root)
-        )
+        done = self.assert_same("resolve", "--subcommand", "alpha", "--point", "whenever", "--repo", str(self.root))
         self.assertEqual(done.returncode, 2)
 
     def test_resolve_invalid_manifest(self) -> None:
@@ -5643,26 +5646,36 @@ class SkillChainsParity(unittest.TestCase):
 
     def test_run_phase(self) -> None:
         self.fixture()
-        done = self.assert_same(
-            "run", "--subcommand", "gamma", "--phase", "2", "--repo", str(self.root)
-        )
+        done = self.assert_same("run", "--subcommand", "gamma", "--phase", "2", "--repo", str(self.root))
         self.assertEqual(done.returncode, 0)
         self.assertEqual(json.loads(done.stdout)["phase"], 2)
-        done = self.assert_same(
-            "run", "--subcommand", "gamma", "--phase", "0", "--repo", str(self.root)
-        )
+        done = self.assert_same("run", "--subcommand", "gamma", "--phase", "0", "--repo", str(self.root))
         self.assertEqual(done.returncode, 2)
         self.assertEqual(done.stdout, b"")
 
     def test_run_with_goal_and_point(self) -> None:
         self.fixture()
         self.assert_same(
-            "run", "--subcommand", "alpha", "--goal", "ship it", "--point", "post-plan",
-            "--repo", str(self.root),
+            "run",
+            "--subcommand",
+            "alpha",
+            "--goal",
+            "ship it",
+            "--point",
+            "post-plan",
+            "--repo",
+            str(self.root),
         )
         done = self.assert_same(
-            "run", "--subcommand", "alpha", "--goal", "g", "--point", "pre-discuss",
-            "--repo", str(self.root),
+            "run",
+            "--subcommand",
+            "alpha",
+            "--goal",
+            "g",
+            "--point",
+            "pre-discuss",
+            "--repo",
+            str(self.root),
         )
         self.assertEqual(json.loads(done.stdout)["status"], "no_chain_for_subcommand")
 
@@ -5673,42 +5686,72 @@ class SkillChainsParity(unittest.TestCase):
         self.assertEqual(done.returncode, 3)
         self.assertEqual(json.loads(done.stdout)["status"], "skill_failed")
         # The same failure gates when the entry participates in verification.
-        self.fixture(entries=[self.entry(
-            skills=["cursor:helper"], expected_output=["iron_law"], requires=[],
-            verification_participating=True,
-        )])
+        self.fixture(
+            entries=[
+                self.entry(
+                    skills=["cursor:helper"],
+                    expected_output=["iron_law"],
+                    requires=[],
+                    verification_participating=True,
+                )
+            ]
+        )
         done = self.assert_same("run", "--subcommand", "alpha", "--repo", str(self.root))
         self.assertEqual(done.returncode, 5)
         self.assertEqual(json.loads(done.stdout)["status"], "verification_failed")
         # And degrades to a partial run under the degrade policy.
-        self.fixture(entries=[self.entry(
-            skills=["cursor:helper"], expected_output=["iron_law"], requires=[],
-            failure_policy="degrade",
-        )])
+        self.fixture(
+            entries=[
+                self.entry(
+                    skills=["cursor:helper"],
+                    expected_output=["iron_law"],
+                    requires=[],
+                    failure_policy="degrade",
+                )
+            ]
+        )
         done = self.assert_same("run", "--subcommand", "alpha", "--repo", str(self.root))
         self.assertEqual(done.returncode, 0)
         self.assertEqual(json.loads(done.stdout)["status"], "partial")
 
     def test_run_workbook_failures(self) -> None:
-        self.fixture(entries=[self.entry(
-            workbook="plugins/pstack/skills/poteto-mode/playbooks/empty.md", requires=[],
-        )])
+        self.fixture(
+            entries=[
+                self.entry(
+                    workbook="plugins/pstack/skills/poteto-mode/playbooks/empty.md",
+                    requires=[],
+                )
+            ]
+        )
         done = self.assert_same("run", "--subcommand", "alpha", "--repo", str(self.root))
         self.assertEqual(done.returncode, 4)
         self.assertEqual(json.loads(done.stdout)["status"], "workbook_failed")
-        self.fixture(entries=[self.entry(
-            workbook="plugins/pstack/skills/poteto-mode/playbooks/empty.md", requires=[],
-            verification_participating=True,
-        )])
+        self.fixture(
+            entries=[
+                self.entry(
+                    workbook="plugins/pstack/skills/poteto-mode/playbooks/empty.md",
+                    requires=[],
+                    verification_participating=True,
+                )
+            ]
+        )
         done = self.assert_same("run", "--subcommand", "alpha", "--repo", str(self.root))
         self.assertEqual(done.returncode, 5)
 
     def test_run_chain_entries_run_first(self) -> None:
-        self.fixture(entries=[
-            self.entry(id="beta-main", subcommand="beta", skills=["cursor:helper"],
-                       workbook=None, expected_output=["name"], requires=[]),
-            self.entry(chain=["beta-main"]),
-        ])
+        self.fixture(
+            entries=[
+                self.entry(
+                    id="beta-main",
+                    subcommand="beta",
+                    skills=["cursor:helper"],
+                    workbook=None,
+                    expected_output=["name"],
+                    requires=[],
+                ),
+                self.entry(chain=["beta-main"]),
+            ]
+        )
         done = self.assert_same("run", "--subcommand", "alpha", "--goal", "g", "--repo", str(self.root))
         self.assertEqual(done.returncode, 0)
         self.assertEqual(
