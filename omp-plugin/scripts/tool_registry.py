@@ -41,9 +41,10 @@ import json
 import os
 import platform
 import re
+import socket
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +103,19 @@ GSD_SUBCOMMANDS = (
 
 SWITCH_REL = Path("omp-plugin/registry/gsd-switch.json")
 GSD_BIN_REL = Path("rust/target/release/gsd")
+
+# Argument surfaces that exist only in the Python scripts (rust/README.md
+# records them per port). A caller passing one of these flags to a
+# switched tool must run the script: the gsd port does not accept it.
+# `--self-test` is script-only for every port. review-gate's two opt-in
+# Substrate steps are env-gated (GSD_SUBSTRATE_VERDICTS), not arguments,
+# so they have no entry here.
+PYTHON_ONLY_FLAGS: dict[str, tuple[str, ...]] = {
+    "planning-health": ("--write-consolidation-map",),
+    "workbook-select": ("--log",),
+    "sync-ledger": ("--confirm-live",),
+}
+PYTHON_ONLY_FLAGS_ALL = ("--self-test",)
 
 # JSON-Schema-shaped contract for one tool record. The validator below
 # is hand-rolled (stdlib only) but driven by this data so the schema is
@@ -439,10 +453,18 @@ def find_gsd_binary(repo: Path, env: Mapping[str, str] | None = None) -> Path | 
     A named-but-absent binary is absent: callers fall back to Python."""
     env = os.environ if env is None else env
     named = env.get("GSD_BIN")
-    candidates = [Path(named)] if named else [repo / GSD_BIN_REL]
-    for candidate in candidates:
-        if candidate.is_file() and os.access(candidate, os.X_OK):
+    if named:
+        # An explicit override is honoured only for a file actually
+        # named `gsd`: the variable must not become a route to run an
+        # arbitrary executable as if it were the port (F-7). A named
+        # binary that fails the check is absent — never substituted.
+        candidate = Path(named)
+        if candidate.name == "gsd" and candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
+        return None
+    candidate = repo / GSD_BIN_REL
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return candidate
     return None
 
 
@@ -453,6 +475,8 @@ def resolve_entry_point(
     env: Mapping[str, str] | None = None,
     system: str | None = None,
     machine: str | None = None,
+    hostname: str | None = None,
+    args: Sequence[str] = (),
 ) -> dict[str, Any]:
     """The command a caller runs for one tool record.
 
@@ -461,8 +485,12 @@ def resolve_entry_point(
     port is chosen only when every phase-101 condition holds: the record
     carries a binding, the platform is x86-64 Linux (the Rust ports
     target it; elsewhere Python is the fallback), a binary is present,
-    and the switch data records the port as switched — which the timing
-    run only sets where the port measured faster than the script.
+    the switch data records the port as switched — which the timing
+    run only sets where the port measured faster than the script — the
+    host is the host the switch data was measured on (a `host` field in
+    the switch data binds the decision to that host; timings measured
+    elsewhere are not evidence here), and the caller's `args` carry no
+    Python-only flag for the tool (see PYTHON_ONLY_FLAGS).
     """
     entry_point = dict(tool["entry_point"])
     ref = entry_point["ref"]
@@ -476,8 +504,23 @@ def resolve_entry_point(
         return resolved
     if switch is None:
         switch = load_switch_data(repo / SWITCH_REL)
+    measured_host = switch.get("host")
+    expected_host: str | None = None
+    if isinstance(measured_host, str) and measured_host:
+        expected_host = measured_host
+    elif isinstance(measured_host, dict):
+        name = measured_host.get("hostname")
+        if isinstance(name, str) and name:
+            expected_host = name
+    if expected_host is not None:
+        hostname = socket.gethostname() if hostname is None else hostname
+        if hostname != expected_host:
+            return resolved
     entry = (switch.get("entries") or {}).get(sub)
     if not isinstance(entry, dict) or entry.get("switched") is not True:
+        return resolved
+    python_only = PYTHON_ONLY_FLAGS_ALL + PYTHON_ONLY_FLAGS.get(sub, ())
+    if any(flag in args for flag in python_only):
         return resolved
     binary = find_gsd_binary(repo, env)
     if binary is None:
@@ -659,6 +702,28 @@ def self_test() -> int:
         binary.unlink()
         resolved = resolve_entry_point(tool, repo, switch=switched, env={}, system="Linux", machine="x86_64")
         check(resolved["via"] == "python", "missing binary falls back to python")
+        binary.write_text("#!/bin/sh\n", encoding="utf-8")
+        binary.chmod(0o755)
+        host_bound = {"host": "measure-host", "entries": {"harness-drift": {"switched": True}}}
+        resolved = resolve_entry_point(
+            tool, repo, switch=host_bound, env={}, system="Linux", machine="x86_64", hostname="other-host"
+        )
+        check(resolved["via"] == "python", "switch data measured on another host switches nothing here")
+        resolved = resolve_entry_point(
+            tool, repo, switch=host_bound, env={}, system="Linux", machine="x86_64", hostname="measure-host"
+        )
+        check(resolved["via"] == "gsd", "switch data applies on the host it was measured on")
+        resolved = resolve_entry_point(
+            tool, repo, switch=switched, env={}, system="Linux", machine="x86_64", args=["--self-test"]
+        )
+        check(resolved["via"] == "python", "a Python-only flag resolves to the script")
+        impostor = repo / "not-gsd"
+        impostor.write_text("#!/bin/sh\n", encoding="utf-8")
+        impostor.chmod(0o755)
+        resolved = resolve_entry_point(
+            tool, repo, switch=switched, env={"GSD_BIN": str(impostor)}, system="Linux", machine="x86_64"
+        )
+        check(resolved["via"] == "python", "GSD_BIN naming a non-gsd file is not honoured")
         check(load_switch_data(repo / SWITCH_REL) == {}, "missing switch data switches nothing")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -699,6 +764,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="print one tool record with its entry point resolved to the command a caller runs",
     )
+    parser.add_argument(
+        "--resolve-args",
+        default="",
+        help="whitespace-separated arguments the caller intends to pass (with --resolve); "
+        "a Python-only flag resolves to the Python script",
+    )
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
 
@@ -723,7 +794,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"no tool named {args.resolve!r} in {path}")
             return 1
         record = json.loads(json.dumps(tool))
-        record["entry_point"] = resolve_entry_point(record, args.repo)
+        try:
+            record["entry_point"] = resolve_entry_point(record, args.repo, args=args.resolve_args.split())
+        except ValueError as exc:
+            print(str(exc))
+            return 1
         print(json.dumps(record, indent=2))
         return 0
     print(f"OK: registry valid ({len(registry['tools'])} tools) at {path}")

@@ -239,13 +239,16 @@
     }
   },
   "host": {
+    "hostname": "baremetal-jxyc",
     "machine": "x86_64",
     "note": "estate dedicated server (Texas checkout host); gsd is the native Rust build, no emulation",
     "python": "3.14.4",
     "system": "Linux"
   },
   "measured_at": "2027-01-02T17:09:58.522357+00:00",
+  "measured_commit": "7cd739a (origin/main at measurement; binary built from this checkout)",
   "method": "--help median of 7 after 1 warm-up (startup + parser construction); real read-only probes median of 5 where listed; switched only where gsd_ms < python_ms",
+  "parity": "Equivalence is gated by the parity corpus, not by these timings: tests/test_rust_parity.py + tests/test_rattle_parity.py + tests/test_kernel_parity.py — 296 tests OK on Python 3.12 at the measured commit (phase 102 record). The timings here measure the per-invocation startup delta (--help: interpreter start + parser construction vs the native binary), which is the dominant cost of these short-lived CLI tools; three ports also carry real read-only no-arg probes (see their probe fields).",
   "phase": "101-rattle-switch-over",
   "version": 1
 }

@@ -141,12 +141,43 @@ class ResolutionMatrix(unittest.TestCase):
         self.assertEqual(resolved["via"], "python")
 
     def test_gsd_bin_env_names_the_binary(self) -> None:
-        elsewhere = self.repo / "elsewhere-gsd"
+        elsewhere_dir = self.repo / "elsewhere"
+        elsewhere_dir.mkdir()
+        elsewhere = elsewhere_dir / "gsd"
         elsewhere.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         elsewhere.chmod(0o755)
         resolved = self.resolve(switch=self.switched, env={"GSD_BIN": str(elsewhere)})
         self.assertEqual(resolved["command"], [str(elsewhere), "harness-drift"])
         resolved = self.resolve(switch=self.switched, env={"GSD_BIN": str(self.repo / "absent")})
+        self.assertEqual(resolved["via"], "python")
+
+    def test_gsd_bin_must_name_a_gsd_file(self) -> None:
+        impostor = self.repo / "not-gsd"
+        impostor.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        impostor.chmod(0o755)
+        resolved = self.resolve(switch=self.switched, env={"GSD_BIN": str(impostor)})
+        self.assertEqual(resolved["via"], "python")
+
+    def test_switch_data_from_another_host_switches_nothing(self) -> None:
+        host_bound = {"host": "measure-host", "entries": self.switched["entries"]}
+        resolved = self.resolve(switch=host_bound, hostname="other-host")
+        self.assertEqual(resolved["via"], "python")
+        resolved = self.resolve(switch=host_bound, hostname="measure-host")
+        self.assertEqual(resolved["via"], "gsd")
+
+    def test_python_only_args_fall_back(self) -> None:
+        resolved = self.resolve(switch=self.switched, args=["--self-test"])
+        self.assertEqual(resolved["via"], "python")
+        planning_health = next(t for t in code_tools() if t["name"] == "planning-health")
+        resolved = tool_registry.resolve_entry_point(
+            planning_health,
+            self.repo,
+            switch={"entries": {"planning-health": {"switched": True}}},
+            env={},
+            system="Linux",
+            machine="x86_64",
+            args=["--write-consolidation-map"],
+        )
         self.assertEqual(resolved["via"], "python")
 
     def test_unbound_tool_always_python(self) -> None:
@@ -167,6 +198,29 @@ class SwitchData(unittest.TestCase):
             self.assertIsInstance(entry["switched"], bool)
             if entry["switched"]:
                 self.assertLess(entry["gsd_ms"], entry["python_ms"])
+
+
+class MalformedSwitchData(unittest.TestCase):
+    def test_resolve_cli_reports_a_malformed_switch_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            switch_dir = repo / "omp-plugin" / "registry"
+            switch_dir.mkdir(parents=True)
+            (switch_dir / "gsd-switch.json").write_text("{not json", encoding="utf-8")
+            out = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS / "tool_registry.py"),
+                    "--repo",
+                    str(repo),
+                    "--resolve",
+                    "harness-drift",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+            self.assertNotIn("Traceback", out.stderr)
 
 
 class SuiteWithoutBinary(unittest.TestCase):

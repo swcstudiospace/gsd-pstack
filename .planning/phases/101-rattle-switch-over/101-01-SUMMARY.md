@@ -1,7 +1,8 @@
 # Phase 101: Switch callers to gsd (Core Continuum / Rust / Rattle programme, Wave 5)
 
-Ran 2027-01-03 in a scratch clone under /data at origin/main 7cd739a
-(herdr workspace b23-rattle). Question: do the registry's entry points
+Ran 2027-01-03 (AEDT) in a scratch clone under /data at origin/main 7cd739a
+(herdr workspace b23-rattle). The switch data's `measured_at` is UTC:
+2027-01-02T17:09Z, the same run in estate-local time. Question: do the registry's entry points
 run the Rust binary where it is built and measured faster, with Python
 kept as the fallback everywhere else?
 
@@ -15,16 +16,29 @@ kept as the fallback everywhere else?
 - **Resolver.** `tool_registry.py --resolve NAME` (and
   `resolve_entry_point`) returns the gsd invocation only when the
   binding exists, the host is Linux x86_64, a binary is present
-  (`$GSD_BIN` or the checkout's `rust/target/release/gsd`), and the
-  switch record says the port is switched on this host class. Every
-  other case resolves to `python3 <script>` — the pre-101 behaviour.
+  (`$GSD_BIN` — honoured only for a file actually named `gsd` — or the
+  checkout's `rust/target/release/gsd`), the switch record says the
+  port is switched, the current host is the host the switch record was
+  measured on (its `host.hostname`; timings are per-host evidence),
+  and the caller's arguments carry no Python-only flag for the tool
+  (`--self-test` for every port; planning-health
+  `--write-consolidation-map`; workbook-select `--log`; sync-ledger
+  `--confirm-live`). Every other case resolves to
+  `python3 <script>` — the pre-101 behaviour. A malformed switch file
+  makes the CLI exit 1 with a message, never a traceback.
 - **Measured timings.** `omp-plugin/registry/gsd-switch.json` records,
   per port, the median `--help` wall time of the Python script and of
-  the binary on this host (7 runs after a warm-up, plus real no-arg
-  probes for planning-stats / progress-report / codebase-inventory).
-  All 37 ports measured faster in Rust (Python 243.7–476.0 ms, gsd
-  3.4–7.4 ms), so all 37 are `switched: true`. A port that is not
-  faster is not switched: the test suite pins that invariant.
+  the binary on the measuring host (baremetal-jxyc; 7 runs after a
+  warm-up, plus real no-arg probes for planning-stats /
+  progress-report / codebase-inventory), the commit the timings were
+  measured at (`measured_commit`: 7cd739a), and the parity reference:
+  equivalence is gated by the parity corpus (296 tests OK on Python
+  3.12 at that commit), while the timings measure the per-invocation
+  startup delta that dominates these short-lived CLI tools. All 37
+  ports measured faster in Rust (Python 243.7–476.0 ms, gsd
+  3.4–7.4 ms), so all 37 are `switched: true` — on the measuring host.
+  A port that is not faster is not switched: the test suite pins that
+  invariant.
 - **Install step.** `install.sh` builds the release binary on Linux
   x86_64 when cargo is available (PATH or `~/.cargo/bin`), and warns
   and continues otherwise — a host without the binary keeps the Python
@@ -38,12 +52,14 @@ kept as the fallback everywhere else?
 
 ## Verification
 
-- `tests/test_gsd_switch.py` (new, 15 tests): binding validation,
-  binary `--help` surface cross-check, the resolution matrix
-  (switched / unswitched / non-x86_64 / binary absent), switch-record
-  well-formedness (a switched port must show gsd faster than Python),
+- `tests/test_gsd_switch.py` (new, 20 test methods): binding
+  validation, binary `--help` surface cross-check, the resolution
+  matrix (switched / unswitched / non-x86_64 / binary absent /
+  host-mismatched switch data / Python-only arguments / `GSD_BIN`
+  naming rules), switch-record well-formedness (a switched port must
+  show gsd faster than Python), the malformed-switch CLI behaviour,
   and the whole-suite fallback with no binary present. All pass.
-- `tool_registry.py --self-test`: 30 checks OK. `catalog_lint.py`:
+- `tool_registry.py --self-test`: 34 checks OK. `catalog_lint.py`:
   registry in sync (79 tools) with the new field present.
 - Full parity corpus at this head: Python 3.12 — **296 tests, exit 0**
   (test_rust_parity + test_rattle_parity + test_kernel_parity).
@@ -67,7 +83,25 @@ kept as the fallback everywhere else?
 address 127.0.0.1:18000 (connection refused on this host — it broke
 every mirror step's ledger write path). The endpoint is now
 `CONTINUUM_DATABEND_HOST` / `CONTINUUM_DATABEND_PORT`, defaulting to
-127.0.0.1:8000, the canonical Nomad `cosmo-databend` HTTP endpoint.
+127.0.0.1:8000, the canonical Nomad `cosmo-databend` HTTP endpoint;
+the two values are validated (hostname shape, port range) before
+they are interpolated into the DSN. Any environment still pointing
+at the old port must set the env vars — the old address answers
+nothing on this estate.
+
+## Review round 1 (PR #352) — dispositions
+
+F-1 (switch evidence was host-blind): the resolver now binds the
+switch to the measuring host (`host.hostname` in the switch data).
+F-2 (timings alone justified the switch): the record now carries the
+parity-corpus reference and states what the timings do and do not
+measure. F-3 (bridge endpoint change + unvalidated env): validation
+added, above. F-4 (record consistency): `measured_commit` added;
+the UTC/AEDT basis stated at the top of this summary. F-5 (Python-only
+flags reached the binary): argument-aware resolution, above. F-6
+(malformed switch file traceback): CLI exits 1 with a message, plus a
+test. F-7 (`GSD_BIN` trusted blindly): honoured only for a file named
+`gsd`. F-8 (test count): corrected above (20 methods).
 
 ## Open question carried from phase 102, dispositioned
 

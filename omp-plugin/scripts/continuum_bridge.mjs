@@ -56,6 +56,9 @@ const PASS_FILE = process.env.CONTINUUM_PASS_FILE || `${HOME}/.continuum/databen
 const PW = readFileSync(PASS_FILE, 'utf8').trim();
 const DB_HOST = process.env.CONTINUUM_DATABEND_HOST || '127.0.0.1';
 const DB_PORT = process.env.CONTINUUM_DATABEND_PORT || '8000';
+if (!/^[A-Za-z0-9.-]+$/.test(DB_HOST) || !/^\d+$/.test(DB_PORT) || +DB_PORT < 1 || +DB_PORT > 65535) {
+  throw new Error(`invalid Databend endpoint: CONTINUUM_DATABEND_HOST=${DB_HOST} CONTINUUM_DATABEND_PORT=${DB_PORT}`);
+}
 const DSN = `databend://omega_prime:${encodeURIComponent(PW)}@${DB_HOST}:${DB_PORT}/default?sslmode=disable`;
 const DB = process.env.CONTINUUM_LEDGER_DB || 'kanbanos_bridge';
 const PY = process.env.CONTINUUM_PYTHON || `${HOME}/src/wave3/continuum-tools/.venv/bin/python`;
