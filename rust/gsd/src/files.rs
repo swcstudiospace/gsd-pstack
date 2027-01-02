@@ -74,6 +74,12 @@ pub(crate) const NO_FOLLOW: i32 = 0o400_000;
 /// `fsio.locked`: an exclusive `flock` on the file, for as long as what is returned is open. With an
 /// error comes the path that Python's would name.
 pub(crate) fn locked(path: &Path) -> Result<File, (PathBuf, io::Error)> {
+    locked_mode(path, true)
+}
+
+/// `fsio.locked` with Python's `blocking` choice: a non-blocking attempt that finds the lock
+/// held fails with `WouldBlock`, where a blocking one waits.
+pub(crate) fn locked_mode(path: &Path, blocking: bool) -> Result<File, (PathBuf, io::Error)> {
     make_dirs(&parent(path))?;
     let failed = |error| (path.to_path_buf(), error);
     let file = OpenOptions::new()
@@ -83,7 +89,14 @@ pub(crate) fn locked(path: &Path) -> Result<File, (PathBuf, io::Error)> {
         .custom_flags(NO_FOLLOW)
         .open(path)
         .map_err(failed)?;
-    file.lock().map_err(failed)?;
+    if blocking {
+        file.lock().map_err(failed)?;
+    } else {
+        file.try_lock().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => failed(io::Error::from(io::ErrorKind::WouldBlock)),
+            std::fs::TryLockError::Error(error) => failed(error),
+        })?;
+    }
     Ok(file)
 }
 

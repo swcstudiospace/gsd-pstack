@@ -14,6 +14,7 @@ pub mod cursor_brief;
 pub mod cursor_sdk_scan;
 pub mod docs_ingest_inventory;
 pub mod files;
+pub mod fsio;
 pub mod graphify_lite;
 pub mod handoff_packet;
 pub mod harness_drift;
