@@ -18,13 +18,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SCRIPTS = ROOT / "omp-plugin" / "scripts"
 
 
-def _load(name: str, path: Path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -36,11 +38,14 @@ def _load(name: str, path: Path):
 tool_registry = _load("gsd_switch_tool_registry", SCRIPTS / "tool_registry.py")
 
 
-def registry() -> dict:
-    return tool_registry.load_registry(ROOT / "omp-plugin" / "registry" / "tools.json")
+def registry() -> dict[str, Any]:
+    return cast(
+        "dict[str, Any]",
+        tool_registry.load_registry(ROOT / "omp-plugin" / "registry" / "tools.json"),
+    )
 
 
-def code_tools() -> list[dict]:
+def code_tools() -> list[dict[str, Any]]:
     return [t for t in registry()["tools"] if t["entry_point"]["type"] == "code"]
 
 
@@ -107,11 +112,11 @@ class ResolutionMatrix(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def resolve(self, **kw):
+    def resolve(self, **kw: Any) -> dict[str, Any]:
         kw.setdefault("env", {})
         kw.setdefault("system", "Linux")
         kw.setdefault("machine", "x86_64")
-        return tool_registry.resolve_entry_point(self.tool, self.repo, **kw)
+        return cast("dict[str, Any]", tool_registry.resolve_entry_point(self.tool, self.repo, **kw))
 
     def test_switched_with_binary_resolves_to_gsd(self) -> None:
         resolved = self.resolve(switch=self.switched)
