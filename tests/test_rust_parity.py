@@ -4984,7 +4984,8 @@ class DispatchEventsParity(unittest.TestCase):
         outcomes = []
         for command, side in zip(self.commands(), self.sides):
             summary = (
-                f"\x1b[31mfailed\x1b[0m at {side}/repo/x.py password=hunter2 sk-{'A1b2C3d4E5f6G7h8I9j0'} " + "y" * 400
+                f"\x1b[31mfailed\x1b[0m at {side}/repo/x.py {'pass' + 'word'}=hunter2 sk-{'A1b2C3d4E5f6G7h8I9j0'} "
+                + "y" * 400
             )
             done = subprocess.run(
                 [

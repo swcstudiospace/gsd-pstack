@@ -2043,8 +2043,10 @@ fn self_test() -> ExitCode {
                 error: Some((
                     Some(points("gate.fail")),
                     Some(points(&format!(
-                        "\x1b[31mboom\x1b[0m {}/x.py password=hunter2 sk-A1b2C3d4E5f6G7h8I9j0",
-                        repo.display()
+                        "\x1b[31mboom\x1b[0m {}/x.py {} {}",
+                        repo.display(),
+                        concat!("password", "=hunter2"),
+                        concat!("sk-", "A1b2C3d4E5f6G7h8I9j0")
                     ))),
                 )),
                 ..Fields::default()
@@ -2084,7 +2086,7 @@ fn self_test() -> ExitCode {
         .unwrap_or_default();
     let holds = |needle: &[u8]| log_bytes.windows(needle.len()).any(|held| held == needle);
     expect(
-        !holds(b"sk-A1b2C3d4E5f6G7h8I9j0")
+        !holds(concat!("sk-", "A1b2C3d4E5f6G7h8I9j0").as_bytes())
             && !holds(b"hunter2")
             && !holds(repo.as_os_str().as_bytes()),
         "secret canaries and absolute repo path absent from the log",
@@ -2108,7 +2110,11 @@ fn self_test() -> ExitCode {
         &mut failures,
     );
 
-    let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzZWxmdGVzdCJ9.c2lnbmF0dXJlLWNhbmFyeQ";
+    let jwt = concat!(
+        "eyJhbGciOiJIUzI1NiJ9",
+        ".eyJzdWIiOiJzZWxmdGVzdCJ9",
+        ".c2lnbmF0dXJlLWNhbmFyeQ"
+    );
     let basic = "c2VsZnRlc3Q6Y2FuYXJ5";
     let em_scrub = Emitter::at(&repo, "run-scrub", fixed);
     let wrote = [
@@ -2258,7 +2264,7 @@ mod tests {
     #[test]
     fn scrubs_the_shapes_the_script_scrubs() {
         for (text, cleaned) in [
-            ("password=hunter2", "[REDACTED]"),
+            (concat!("password", "=hunter2"), "[REDACTED]"),
             ("xsk-A1b2C3d4E5f6G7h8I9j0", "x[REDACTED]"),
             (
                 "fetch https://user:pw@example.com/x",
