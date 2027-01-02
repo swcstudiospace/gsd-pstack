@@ -43,6 +43,7 @@ mod pytime;
 pub mod ralph_milestone;
 pub mod review_gate;
 mod roadmap;
+pub mod runner;
 pub mod skill_chains;
 mod superpowers;
 pub mod sync_ledger;

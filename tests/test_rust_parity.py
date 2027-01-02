@@ -6094,5 +6094,513 @@ class SkillChainsParity(unittest.TestCase):
                 self.assertEqual(done.stderr, b"")
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class RunnerParity(unittest.TestCase):
+    """The Core runner, the single writer of `.gsd/` run records, in Rust.
+
+    Each step runs in two copies of a fixture repository, one per
+    implementation, and stdout, stderr, the exit code and every file under
+    the side (records, claims, the selection log) must stay alike, byte for
+    byte. Normalised, identically on both sides, are only the genuinely
+    nondeterministic fields: run ids (`run-<stamp>-<hex>`), the `at`
+    timestamps in records and reports, the selection log's `ts`/`at`, and
+    each side's own root path where an absolute path is printed. Record
+    content, key order and formatting are never normalised away.
+
+    Both sides run with `CONTINUUM_MIRROR=0` and
+    `CONTINUUM_KERNEL_PACKAGE` pointing at an empty directory — the
+    no-plane host state under which `runner.py` does not mirror, so its
+    output matches the Rust engine's (see CHANGELOG.md) — and without
+    `SUBSTRATE_CAPTURE_TOOLS`, so the receipt leg is off on the Python
+    side as it is in the port.
+    """
+
+    PLAYBOOK = "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.sides = (self.base / "py", self.base / "rs")
+        sys.path.insert(0, str(SCRIPTS))
+        import runner as runner_module
+
+        self.registry = self.base / "registry.json"
+        self.registry.write_text(
+            json.dumps(runner_module._fixture_registry(), indent=2) + "\n", encoding="utf-8"
+        )
+        (self.base / "no-plane").mkdir()
+        for side in self.sides:
+            repo = side / "repo"
+            (repo / Path(self.PLAYBOOK).parent).mkdir(parents=True)
+            (repo / self.PLAYBOOK).write_text("# fix\n", encoding="utf-8")
+            build = repo / "plugins/pstack/skills/poteto-mode/playbooks/build.md"
+            build.write_text("# build\n", encoding="utf-8")
+
+    def env(self) -> dict[str, str]:
+        env = dict(os.environ)
+        env["CONTINUUM_MIRROR"] = "0"
+        env["CONTINUUM_KERNEL_PACKAGE"] = str(self.base / "no-plane")
+        env.pop("SUBSTRATE_CAPTURE_TOOLS", None)
+        return env
+
+    def commands(self) -> tuple[list[str], list[str]]:
+        return (
+            [sys.executable, str(SCRIPTS / "runner.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "runner"],
+        )
+
+    def norm(self, data: bytes, side: Path) -> bytes:
+        data = data.replace(str(side).encode(), b"SIDE")
+        data = re.sub(rb"run-\d{8}T\d{6}Z-[0-9a-f]{8}", b"run-ID", data)
+        data = re.sub(rb'"at": "[^"]*"', b'"at": "T"', data)
+        data = re.sub(rb"'at': '[^']*'", b"'at': 'T'", data)
+        data = re.sub(rb'"ts": [^,}\n]+', b'"ts": 0', data)
+        return data
+
+    def held(self, side: Path) -> dict[str, tuple[int, bytes]]:
+        return {
+            re.sub(
+                r"run-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}", "run-ID", str(path.relative_to(side))
+            ): (path.stat().st_mode, self.norm(path.read_bytes(), side))
+            for path in sorted(side.rglob("*"))
+            if path.is_file() and not path.is_symlink()
+        }
+
+    def run_both(
+        self, args: list[str], given: dict[Path, list[str]] | None = None
+    ) -> tuple[subprocess.CompletedProcess[bytes], subprocess.CompletedProcess[bytes]]:
+        results = []
+        for command, side in zip(self.commands(), self.sides):
+            full = given[side] if given else [*command, *args]
+            results.append(
+                subprocess.run(full, cwd=side, capture_output=True, env=self.env())
+            )
+        return results[0], results[1]
+
+    def assert_same(
+        self, *args: str, given: dict[Path, list[str]] | None = None
+    ) -> tuple[int, bytes]:
+        python, ported = self.run_both(list(args), given)
+        self.assertEqual(
+            ported.returncode, python.returncode, (args, ported.stderr, python.stderr)
+        )
+        self.assertEqual(
+            self.norm(ported.stdout, self.sides[1]),
+            self.norm(python.stdout, self.sides[0]),
+            args,
+        )
+        self.assertEqual(
+            self.norm(ported.stderr, self.sides[1]),
+            self.norm(python.stderr, self.sides[0]),
+            args,
+        )
+        self.assertEqual(self.held(self.sides[1]), self.held(self.sides[0]), args)
+        return ported.returncode, ported.stdout
+
+    def say(self, *args: str) -> tuple[int, bytes]:
+        return self.assert_same(
+            "--repo", "repo", "--registry", str(self.registry), *args
+        )
+
+    def paired(self, steps: list) -> list[tuple[int, bytes]]:
+        """Run one scenario on both sides, each with its own minted run id.
+
+        A step is a list of arguments for the runner (after `--repo` /
+        `--registry`); `"{id}"` in an argument is replaced by the run id
+        that side's first step minted. A step may instead be
+        `("verdict", name, value, args)` — write `value` as JSON to `name`
+        on that side, then run `args` — or `("write", name, text, args)`
+        for a raw file. Every step's exit code, stdout and stderr must
+        match across sides, and so must the final trees.
+        """
+        per_side: list[list[subprocess.CompletedProcess[bytes]]] = []
+        for command, side in zip(self.commands(), self.sides):
+            run_id: str | None = None
+            results: list[subprocess.CompletedProcess[bytes]] = []
+            for step in steps:
+                if step and step[0] in ("verdict", "write"):
+                    _, name, value, args = step
+                    text = json.dumps(value) if step[0] == "verdict" else value
+                    (side / name).write_text(text, encoding="utf-8")
+                else:
+                    args = step
+                args = [a.replace("{id}", run_id or "") for a in args]
+                proc = subprocess.run(
+                    [
+                        *command,
+                        "--repo",
+                        "repo",
+                        "--registry",
+                        str(self.registry),
+                        *args,
+                    ],
+                    cwd=side,
+                    capture_output=True,
+                    env=self.env(),
+                )
+                if run_id is None:
+                    found = re.search(rb"run-\d{8}T\d{6}Z-[0-9a-f]{8}", proc.stdout)
+                    run_id = found.group().decode() if found else None
+                results.append(proc)
+            per_side.append(results)
+        python, ported = per_side
+        for py, rs in zip(python, ported):
+            self.assertEqual(rs.returncode, py.returncode, (rs.args, rs.stderr, py.stderr))
+            self.assertEqual(
+                self.norm(rs.stdout, self.sides[1]), self.norm(py.stdout, self.sides[0])
+            )
+            self.assertEqual(
+                self.norm(rs.stderr, self.sides[1]), self.norm(py.stderr, self.sides[0])
+            )
+        self.assertEqual(self.held(self.sides[1]), self.held(self.sides[0]))
+        return [(proc.returncode, proc.stdout) for proc in ported]
+
+    def test_self_test(self) -> None:
+        code, out = self.assert_same("--self-test")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, b"SELF-TEST OK (29 checks)\n")
+
+    def test_help_and_usage(self) -> None:
+        for args in (
+            ("--help",),
+            ("-h",),
+            ("dispatch", "--help"),
+            ("transition", "--help"),
+            ("resume", "--help"),
+            ("status", "--help"),
+        ):
+            with self.subTest(args=args):
+                code, _ = self.assert_same(*args)
+                self.assertEqual(code, 0)
+        for args in (
+            (),
+            ("bogus",),
+            ("transition",),
+            ("resume",),
+            ("dispatch", "--bogus"),
+            ("--repo",),
+            ("resume", "--run"),
+            ("--self-test=1",),
+            ("dispatch", "--json=1"),
+        ):
+            with self.subTest(args=args):
+                code, _ = self.assert_same(*args)
+                self.assertEqual(code, 2)
+
+    def test_dispatch_explicit_tool_plain_and_json(self) -> None:
+        results = self.paired(
+            [
+                ["dispatch", "--tool", "alpha-fix", "--prompt", "anything", "--json"],
+                ["status", "--run", "{id}", "--json"],
+                ["resume", "--run", "{id}"],
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 0, 0])
+
+    def test_dispatch_by_prompt_selection(self) -> None:
+        code, _ = self.say("dispatch", "--prompt", "please alpha fix this")
+        self.assertEqual(code, 0)
+        code, _ = self.say("dispatch", "--prompt", "write a haiku about autumn rain", "--json")
+        self.assertEqual(code, 1)  # fallback selection
+
+    def test_dispatch_parked_ambiguous_and_programme(self) -> None:
+        code, out = self.say("dispatch", "--prompt", "alpha fix and beta build together")
+        self.assertEqual(code, 3)
+        self.assertIn(b"PARKED for HITL", out)
+        code, _ = self.say(
+            "dispatch",
+            "--prompt",
+            "alpha fix and beta build together",
+            "--json",
+        )
+        self.assertEqual(code, 3)
+        code, _ = self.say(
+            "dispatch",
+            "--prompt",
+            "Program our codebases with linear issues and sub issues in notion, "
+            "hitl blocking questions, a catalogue of subcommands, and phases on "
+            "outstanding milestones",
+            "--json",
+        )
+        self.assertEqual(code, 3)
+
+    def test_dispatch_dry_run_persists_nothing(self) -> None:
+        before = (self.held(self.sides[0]), self.held(self.sides[1]))
+        code, _ = self.say("dispatch", "--prompt", "please alpha fix this", "--dry-run")
+        self.assertEqual(code, 0)
+        code, _ = self.say(
+            "dispatch", "--prompt", "write a haiku about autumn rain", "--dry-run", "--json"
+        )
+        self.assertEqual(code, 1)
+        code, _ = self.say(
+            "dispatch", "--prompt", "alpha fix and beta build together", "--dry-run"
+        )
+        self.assertEqual(code, 3)
+        self.assertEqual((self.held(self.sides[0]), self.held(self.sides[1])), before)
+
+    def test_dispatch_claim_refusal_and_release(self) -> None:
+        results = self.paired(
+            [
+                ["dispatch", "--prompt", "please alpha fix this", "--json"],
+                ["dispatch", "--prompt", "please alpha fix this", "--json"],
+                ["dispatch", "--tool", "alpha-fix"],
+                ["transition", "--run", "{id}", "--to", "blocked"],
+                ["dispatch", "--prompt", "please alpha fix this"],
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 3, 3, 3, 0])
+        self.assertIn(b"same-tool-non-terminal-run", results[1][1])
+        self.assertIn(b"REFUSED: tool alpha-fix already has live run", results[2][1])
+
+    def test_near_miss_warning_and_strict_first_token(self) -> None:
+        code, _ = self.say("dispatch", "--prompt", "alpha_fix do it", "--json")
+        self.assertEqual(code, 1)  # warned, routed on to the fallback
+        before = (self.held(self.sides[0]), self.held(self.sides[1]))
+        code, out = self.say(
+            "dispatch", "--prompt", "alpha_fix do it", "--strict-first-token"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn(b"ERROR: first token 'alpha_fix'", out)
+        self.assertEqual((self.held(self.sides[0]), self.held(self.sides[1])), before)
+
+    def test_unknown_tool(self) -> None:
+        code, out = self.say("dispatch", "--tool", "nope", "--prompt", "x")
+        self.assertEqual(code, 2)
+        self.assertIn(b"unknown tool 'nope'; registry has: alpha-fix, beta-build, workbook-select", out)
+
+    def test_lifecycle_and_verdict_gate(self) -> None:
+        results = self.paired(
+            [
+                ["dispatch", "--prompt", "please alpha fix this", "--json"],
+                ["transition", "--run", "{id}", "--to", "running", "--json"],
+                ["transition", "--run", "{id}", "--to", "verifying"],
+                ["transition", "--run", "{id}", "--to", "done"],
+                (
+                    "verdict",
+                    "bad-verdict.json",
+                    {
+                        "leg": self.PLAYBOOK,
+                        "result": "pass",
+                        "checks": [{"name": "tests", "evidence": {}}],
+                    },
+                    ["transition", "--run", "{id}", "--to", "done", "--verdict", "bad-verdict.json"],
+                ),
+                (
+                    "verdict",
+                    "wrong-leg.json",
+                    {
+                        "leg": "plugins/pstack/skills/poteto-mode/playbooks/build.md",
+                        "result": "fail",
+                        "checks": [
+                            {"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 0}}
+                        ],
+                    },
+                    ["transition", "--run", "{id}", "--to", "done", "--verdict", "wrong-leg.json"],
+                ),
+                (
+                    "verdict",
+                    "good-verdict.json",
+                    {
+                        "leg": self.PLAYBOOK,
+                        "result": "pass",
+                        "checks": [{"name": "tests", "evidence": {"artefact": self.PLAYBOOK}}],
+                    },
+                    [
+                        "transition",
+                        "--run",
+                        "{id}",
+                        "--to",
+                        "done",
+                        "--verdict",
+                        "good-verdict.json",
+                        "--json",
+                    ],
+                ),
+                ["transition", "--run", "{id}", "--to", "running"],
+                ["status", "--run", "{id}", "--json"],
+            ]
+        )
+        self.assertEqual(
+            [code for code, _ in results], [0, 0, 0, 3, 3, 3, 4, 3, 0]
+        )
+        self.assertIn(b"REFUSED: completion refused:", results[3][1])
+        self.assertIn(b"verdict must be a JSON object", results[3][1])
+        self.assertIn(b"evidence must be exactly one of", results[4][1])
+        self.assertIn(b"is not a leg this tool declares", results[5][1])
+        self.assertIn(b'"status": "done"', results[6][1])
+        self.assertIn(b"is not allowed (from done: terminal)", results[7][1])
+
+    def test_command_evidence_verdict(self) -> None:
+        results = self.paired(
+            [
+                ["dispatch", "--tool", "beta-build", "--json"],
+                ["transition", "--run", "{id}", "--to", "running"],
+                ["transition", "--run", "{id}", "--to", "verifying"],
+                (
+                    "verdict",
+                    "cmd-verdict.json",
+                    {
+                        "leg": "plugins/pstack/skills/poteto-mode/playbooks/build.md",
+                        "result": "pass",
+                        "checks": [
+                            {"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 0}}
+                        ],
+                    },
+                    ["transition", "--run", "{id}", "--to", "done", "--verdict", "cmd-verdict.json"],
+                ),
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 0, 0, 4])
+
+    def test_resume_and_status_in_each_state(self) -> None:
+        results = self.paired(
+            [
+                ["dispatch", "--prompt", "please alpha fix this", "--json"],
+                ["resume", "--run", "{id}", "--json"],
+                ["status", "--run", "{id}"],
+                ["transition", "--run", "{id}", "--to", "running"],
+                ["resume", "--run", "{id}", "--json"],
+                ["transition", "--run", "{id}", "--to", "parked-hitl", "--note", "waiting on a human"],
+                ["resume", "--run", "{id}"],
+                ["transition", "--run", "{id}", "--to", "failed", "--note", "boom"],
+                ["resume", "--run", "{id}", "--json"],
+            ]
+        )
+        self.assertEqual(
+            [code for code, _ in results], [0, 0, 0, 0, 0, 3, 0, 0, 0]
+        )
+        self.assertIn(b'"terminal": true', results[-1][1])
+
+    def test_missing_and_invalid_runs(self) -> None:
+        code, out = self.say("resume", "--run", "run-nope")
+        self.assertEqual(code, 2)
+        self.assertIn(b"no run record for 'run-nope'", out)
+        code, out = self.say("transition", "--run", "bad id", "--to", "running")
+        self.assertEqual(code, 2)
+        self.assertIn(b"invalid run id 'bad id'", out)
+        code, out = self.say("transition", "--run", "run-nope", "--to", "sideways")
+        self.assertEqual(code, 2)
+        self.assertIn(b"no run record", out)
+
+    def test_unknown_state(self) -> None:
+        results = self.paired(
+            [
+                ["dispatch", "--prompt", "please alpha fix this", "--json"],
+                ["transition", "--run", "{id}", "--to", "sideways"],
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 2])
+        self.assertIn(b"unknown state 'sideways'", results[1][1])
+
+    def test_verdict_file_problems(self) -> None:
+        results = self.paired(
+            [
+                ["dispatch", "--prompt", "please alpha fix this", "--json"],
+                ["transition", "--run", "{id}", "--to", "running"],
+                ["transition", "--run", "{id}", "--to", "verifying"],
+                ["transition", "--run", "{id}", "--to", "done", "--verdict", "missing.json"],
+                (
+                    "write",
+                    "broken.json",
+                    "{not json",
+                    ["transition", "--run", "{id}", "--to", "done", "--verdict", "broken.json"],
+                ),
+            ]
+        )
+        self.assertEqual([code for code, _ in results], [0, 0, 0, 2, 2])
+        self.assertIn(b"ERROR:", results[3][1])
+        self.assertIn(b"ERROR:", results[4][1])
+
+    def seed_record(self, rel: str, data: bytes) -> None:
+        for side in self.sides:
+            path = side / "repo" / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+    def test_corrupt_records(self) -> None:
+        self.seed_record(".gsd/alpha-fix/runs/run-bad.json", b"{not json")
+        code, out = self.say("resume", "--run", "run-bad")
+        self.assertEqual(code, 2)
+        self.assertIn(b"is corrupt:", out)
+        self.seed_record(
+            ".gsd/alpha-fix/runs/run-shapeless.json",
+            json.dumps({"tool": "alpha-fix", "run_id": "run-shapeless"}).encode(),
+        )
+        code, out = self.say("resume", "--run", "run-shapeless")
+        self.assertEqual(code, 2)
+        self.assertIn(b"is corrupt: no known status", out)
+        self.seed_record(
+            ".gsd/alpha-fix/runs/run-mismatch.json",
+            json.dumps(
+                {
+                    "tool": "alpha-fix",
+                    "run_id": "run-other",
+                    "status": "selected",
+                    "transitions": [],
+                }
+            ).encode(),
+        )
+        code, out = self.say("resume", "--run", "run-mismatch")
+        self.assertEqual(code, 2)
+        self.assertIn(b"run_id or tool does not match its path", out)
+
+    def test_cross_implementation_records(self) -> None:
+        """A record written by one implementation is worked by the other."""
+        shared = self.base / "shared"
+        (shared / Path(self.PLAYBOOK).parent).mkdir(parents=True)
+        (shared / self.PLAYBOOK).write_text("# fix\n", encoding="utf-8")
+        env = self.env()
+        python, rust = self.commands()
+
+        def run(command: list[str], *args: str) -> subprocess.CompletedProcess[bytes]:
+            return subprocess.run(
+                [*command, "--repo", str(shared), "--registry", str(self.registry), *args],
+                capture_output=True,
+                env=env,
+            )
+
+        # Python dispatches; Rust starts and verifies; Python completes and
+        # both report the same resume.
+        made = run(python, "dispatch", "--prompt", "please alpha fix this", "--json")
+        self.assertEqual(made.returncode, 0, made.stderr)
+        run_id = json.loads(made.stdout)["work_order"]["run_id"]
+        for command, to in ((rust, "running"), (rust, "verifying")):
+            moved = run(command, "transition", "--run", run_id, "--to", to)
+            self.assertEqual(moved.returncode, 0, moved.stderr)
+        verdict = shared / "verdict.json"
+        verdict.write_text(
+            json.dumps(
+                {
+                    "leg": self.PLAYBOOK,
+                    "result": "pass",
+                    "checks": [
+                        {"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 0}}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        done = run(python, "transition", "--run", run_id, "--to", "done", "--verdict", str(verdict))
+        self.assertEqual(done.returncode, 4, done.stderr)
+        by_python = run(python, "resume", "--run", run_id, "--json")
+        by_rust = run(rust, "resume", "--run", run_id, "--json")
+        self.assertEqual(by_rust.returncode, by_python.returncode)
+        self.assertEqual(
+            self.norm(by_rust.stdout, shared), self.norm(by_python.stdout, shared)
+        )
+        # And the other way: Rust dispatches, Python transitions and reads.
+        made = run(rust, "dispatch", "--tool", "beta-build", "--json")
+        self.assertEqual(made.returncode, 0, made.stderr)
+        run_id = json.loads(made.stdout)["work_order"]["run_id"]
+        moved = run(python, "transition", "--run", run_id, "--to", "blocked")
+        self.assertEqual(moved.returncode, 3, moved.stderr)
+        by_python = run(python, "status", "--run", run_id, "--json")
+        by_rust = run(rust, "status", "--run", run_id, "--json")
+        self.assertEqual(
+            self.norm(by_rust.stdout, shared), self.norm(by_python.stdout, shared)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

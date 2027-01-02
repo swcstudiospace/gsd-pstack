@@ -57,19 +57,19 @@ const NAME_PATTERN: &str = "^[a-z0-9][a-z0-9_-]{0,40}$";
 const PHASE_PATTERN: &str = r"^[0-9]{1,3}(\.[0-9]{1,3})?$";
 const MAX_PROMPT_CHARS: usize = 4000;
 const LIFECYCLE_UNAVAILABLE: &str = "lifecycle-next unavailable";
-const FALLBACK_TOOL: &str = "workbook-select";
-const AMBIGUITY_MARGIN: i64 = 1;
+pub(crate) const FALLBACK_TOOL: &str = "workbook-select";
+pub(crate) const AMBIGUITY_MARGIN: i64 = 1;
 /// `suite_route.CONFIDENCE_THRESHOLD`.
-const CONFIDENCE_THRESHOLD: i64 = 2;
+pub(crate) const CONFIDENCE_THRESHOLD: i64 = 2;
 
 /// A string as Python holds it.
 type Text = Vec<u32>;
 
-fn points(text: &str) -> Text {
+pub(crate) fn points(text: &str) -> Text {
     text.chars().map(u32::from).collect()
 }
 
-fn string(points: &[u32]) -> String {
+pub(crate) fn string(points: &[u32]) -> String {
     points
         .iter()
         .map(|&point| char::from_u32(point).unwrap_or('\u{fffd}'))
@@ -105,11 +105,11 @@ fn field<'a>(value: &'a Loaded, name: &str) -> Option<&'a Loaded> {
     tool_registry::field(value, name)
 }
 
-fn field_text(value: &Loaded, name: &str) -> Option<String> {
+pub(crate) fn field_text(value: &Loaded, name: &str) -> Option<String> {
     tool_registry::text(field(value, name)).map(string)
 }
 
-fn as_string(value: &Loaded) -> Option<String> {
+pub(crate) fn as_string(value: &Loaded) -> Option<String> {
     tool_registry::text(Some(value)).map(string)
 }
 
@@ -122,7 +122,7 @@ fn as_int(value: &Loaded) -> Option<i64> {
 }
 
 /// `repr` of a string, as the runner's messages write one.
-fn repr(value: &str) -> String {
+pub(crate) fn repr(value: &str) -> String {
     let mut quoted = Vec::new();
     pyread::quote(&points(value), &mut quoted);
     string(&quoted)
@@ -131,7 +131,7 @@ fn repr(value: &str) -> String {
 /// A command-line word as the runner sees it: undecodable bytes have already been through
 /// `prompt.encode("utf-8", "replace")` by the time anything is scored, so each surrogate the
 /// shell's decoding left becomes `?`, exactly as that encode writes it.
-fn word(bytes: &[u8]) -> String {
+pub(crate) fn word(bytes: &[u8]) -> String {
     pytext::decode(bytes)
         .iter()
         .map(|&point| {
@@ -148,11 +148,11 @@ fn word(bytes: &[u8]) -> String {
 // The registry, as `runner` reads it through `tool_registry`.
 // ---------------------------------------------------------------------------
 
-fn tools(registry: &Loaded) -> &[Loaded] {
+pub(crate) fn tools(registry: &Loaded) -> &[Loaded] {
     tool_registry::list(field(registry, "tools"))
 }
 
-fn by_name(registry: &Loaded) -> HashMap<String, &Loaded> {
+pub(crate) fn by_name(registry: &Loaded) -> HashMap<String, &Loaded> {
     let mut map = HashMap::new();
     for tool in tools(registry) {
         if let Some(name) = field_text(tool, "name") {
@@ -169,7 +169,7 @@ fn sorted_names(registry: &Loaded) -> Vec<String> {
 }
 
 /// `runner._tool_workbook`: the one workbook bound for a tool, its sole registry leg, else null.
-fn tool_workbook(tool: &Loaded) -> Loaded {
+pub(crate) fn tool_workbook(tool: &Loaded) -> Loaded {
     let playbooks = field(tool, "verification")
         .map(|verification| tool_registry::list(field(verification, "playbooks")))
         .unwrap_or(&[]);
@@ -180,7 +180,7 @@ fn tool_workbook(tool: &Loaded) -> Loaded {
     }
 }
 
-fn tool_entry(tool: &Loaded) -> Loaded {
+pub(crate) fn tool_entry(tool: &Loaded) -> Loaded {
     field(tool, "suite_entry").cloned().unwrap_or(Loaded::Null)
 }
 
@@ -398,7 +398,7 @@ fn bare_name_hits(text: &str, name: &str) -> (bool, bool) {
 }
 
 /// `runner.score_tool`: (score, cues matched) for one tool against a prompt.
-fn score_tool(text: &str, tool: &Loaded) -> (i64, Vec<String>) {
+pub(crate) fn score_tool(text: &str, tool: &Loaded) -> (i64, Vec<String>) {
     let head = workbook_select::cue_head_text(text);
     let name = field_text(tool, "name").unwrap_or_default();
     let (extended_hit, hyphen_hit) = bare_name_hits(text, &name);
@@ -492,7 +492,7 @@ fn lstrip(text: &str) -> &str {
 }
 
 /// `runner._first_token_hit`: (tool, effective prompt) where the first token names a tool.
-fn first_token_hit<'a>(
+pub(crate) fn first_token_hit<'a>(
     by_name: &HashMap<String, &'a Loaded>,
     prompt: &str,
 ) -> Option<(&'a Loaded, String)> {
@@ -542,7 +542,7 @@ fn is_slash_slug(token: &str) -> bool {
 }
 
 /// `runner.near_miss`: a first token that looks like a mistyped registered name, if one is there.
-fn near_miss(by_name: &HashMap<String, &Loaded>, prompt: &str) -> Option<Loaded> {
+pub(crate) fn near_miss(by_name: &HashMap<String, &Loaded>, prompt: &str) -> Option<Loaded> {
     let (token, slashed, _) = normalised_token(prompt)?;
     if token.is_empty() || by_name.contains_key(&token) {
         return None;
@@ -608,7 +608,7 @@ const PROGRAMME_MARKERS: &[&str] = &[
 const PROGRAMME_MARKER_THRESHOLD: usize = 3;
 
 /// `runner._programme_markers`: the matched commissioning markers of a programme-shaped prompt.
-fn programme_markers(text: &str) -> Vec<String> {
+pub(crate) fn programme_markers(text: &str) -> Vec<String> {
     let hits = |patterns: &[&str]| -> Vec<String> {
         patterns
             .iter()
@@ -630,7 +630,7 @@ fn programme_markers(text: &str) -> Vec<String> {
 }
 
 /// `runner._materially_different`.
-fn materially_different(a: &Loaded, b: &Loaded) -> bool {
+pub(crate) fn materially_different(a: &Loaded, b: &Loaded) -> bool {
     field_text(a, "kind") != field_text(b, "kind")
         || field_text(a, "subagent") != field_text(b, "subagent")
 }
