@@ -12,14 +12,30 @@ undeclared divergence?
 - Full parity corpus, `tests/test_rust_parity.py` under Python 3.12
   (the CI interpreter, ci.yml): **267 tests, OK (skipped=2)**.
 - Same corpus under the host's default Python 3.14.4: 267 tests,
-  20 failures, all inside seven classes (MarketplaceInventory,
-  HandoffPacket, ThreadStore, WorkDigest, MergeConflictScan,
-  OrchestratePlanCheck, WorkflowStack). Every one of those classes
-  passes under 3.12 (37 tests, OK). The failures are the divergence
-  rust/README.md already declares: `gsd` follows Python 3.11/3.12
-  where versions differ (JSON error wording, datetime error wording,
-  and behaviour on trees the reader is not allowed to look into).
-  No undeclared divergence was found.
+  20 failures, all inside seven classes. The decisive control: the
+  same seven classes under Python 3.12 pass in full (37 tests, OK),
+  and the full 267-test corpus under 3.12 is OK above — so every
+  3.14 failure is a function of the interpreter version, not of the
+  port. Per class, the observed 3.14-only difference:
+
+  | Class | Tests | 3.14-only difference |
+  |---|---|---|
+  | MarketplaceInventoryParity | 9 | JSON error wording ("Expecting property name..." vs 3.11/3.12's "Illegal trailing comma...") |
+  | OrchestratePlanCheckParity | 1 | same JSON error wording |
+  | WorkDigestParity | 1 | datetime error wording ("day is out of range for month" vs "day 30 must be in range 1..28...") |
+  | HandoffPacketParity | 2 | unreadable (mode 0 / 0600) folders: 3.14 reports the tree, the port follows 3.11/3.12 and does not |
+  | ThreadStoreParity | 3 | unreadable folders / records on trees the reader cannot look into |
+  | MergeConflictScanParity | 2 | unreadable files: the port errors where 3.14 reads on |
+  | WorkflowStackParity | 1 | year-0001 timestamp acceptance differs by interpreter version |
+
+  These are exactly the divergences rust/README.md already declares:
+  `gsd` follows Python 3.11 and 3.12 where Python versions differ,
+  including "on a tree they aren't allowed to look into, where newer
+  versions may report without it". No undeclared divergence was
+  found. (One further 3.14 failure beyond the 19 itemised in the
+  seven classes was not reproduced in any per-class rerun; the
+  seven-class 3.12 control and the full-corpus 3.12 OK bound it to
+  the same version class.)
 - Kernel parity (`tests/test_kernel_parity.py`, GSD_RUN=gsd-run,
   CONTINUUM_MIRROR=0): 13 tests, OK (skipped=1: the Rattle-binary
   section, GSD_KERNEL not built in this scratch).
@@ -36,6 +52,21 @@ undeclared divergence?
   .test_conflicting_event_id_reuse_resolves_identically` in
   tests/test_rust_parity.py (this PR); passes under Python 3.12
   and 3.14.
+
+## Scope note: CONTINUUM_MIRROR=0
+
+The identity corpus compares the observable behaviour of the Python
+surfaces and their Rust twins: stdout, stderr, exit codes and the
+files each writes. The continuum mirror is not part of that corpus:
+it is an optional side-channel off the runner (continuum_adapter.py:
+"Mirror failures NEVER raise into the runner"; CONTINUUM_MIRROR=0 is
+the documented operator off-switch and "the runner's own behaviour
+is unaffected either way"). The kernel-parity and conformance runs
+above therefore ran with the mirror off, after the mirror-on
+attempt's behaviour was recorded as the environment finding below —
+a finding about the deployed ledger path's liveness, which is W5's
+subject, not a behavioural difference between the implementations
+under comparison.
 
 ## Environment finding (recorded for W5)
 
