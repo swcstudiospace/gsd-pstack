@@ -71,6 +71,28 @@ undeclared divergence?
   tests/test_rust_parity.py (this PR); passes under Python 3.12
   and 3.14.
 
+## Why the mirror-on comparison fails on this host (mechanism)
+
+This host is plane-equipped: the continuum kernel package exists at
+the adapter's default location (~/src/wave3/continuum-kernel/package),
+so `runner.py` mirrors every transition and *reports the mirror in
+its output*. `gsd-run` has no mirror. Run on this host with the
+mirror on, the kernel-parity comparison therefore fails (17 failures
+recorded in the mirror-on run before it stalled on the ledger path):
+the Python side's output carries mirror reporting the Rust side
+never emits. That is the W5 adapter's designed dual-write — a
+Python-only feature layered on the runner — not a difference in the
+transition behaviour under comparison, and the adapter's own suite
+passes here (tests/test_continuum_adapter.py: 29 tests, OK). The
+repo's own parity configuration is the no-plane host: CHANGELOG
+[Unreleased] records that on a host without a continuum plane
+runner.py "no longer mirrors or reports the mirror, so its output
+matches the Rust engine's" — which is the CI configuration, and the
+configuration this gate ran (CONTINUUM_MIRROR=0 is the documented
+off-switch that selects it on a plane-equipped host). Whether the
+Rust engine should grow the mirror is a W5 question; it is recorded
+here so W5 starts from the mechanism, not from a stall.
+
 ## Scope note: CONTINUUM_MIRROR=0
 
 The identity corpus compares the observable behaviour of the Python
