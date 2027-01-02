@@ -1569,7 +1569,7 @@ fn run_chain(
     goal: Option<&[u32]>,
     phase: Option<&Int>,
     point: Option<&[u32]>,
-) -> (u8, Loaded) {
+) -> Result<(u8, Loaded), ChainError> {
     let mut envelope = object(vec![
         ("schema_version", Loaded::Int("1".to_owned())),
         ("subcommand", string(subcommand)),
@@ -1586,7 +1586,7 @@ fn run_chain(
         Ok(Manifest::Present(data)) => data,
         Ok(Manifest::Absent) => {
             set(&mut envelope, "status", string(&points("no_chains")));
-            return (EXIT_OK, envelope);
+            return Ok((EXIT_OK, envelope));
         }
         Err(error) => {
             set(&mut envelope, "status", string(&points("invalid_manifest")));
@@ -1595,7 +1595,7 @@ fn run_chain(
                 "findings",
                 Loaded::Array(vec![string(&error)]),
             );
-            return (EXIT_FINDINGS, envelope);
+            return Ok((EXIT_FINDINGS, envelope));
         }
     };
     let findings = validate(repo, &data);
@@ -1606,7 +1606,7 @@ fn run_chain(
             "findings",
             Loaded::Array(findings.iter().map(|finding| string(finding)).collect()),
         );
-        return (EXIT_FINDINGS, envelope);
+        return Ok((EXIT_FINDINGS, envelope));
     }
     let (overlay, chosen, skipped) = match overlay_load(repo)
         .and_then(|overlay| chosen_entries(&data, subcommand, point).map(|pair| (overlay, pair)))
@@ -1619,7 +1619,7 @@ fn run_chain(
                 "findings",
                 Loaded::Array(vec![string(&error)]),
             );
-            return (EXIT_FINDINGS, envelope);
+            return Ok((EXIT_FINDINGS, envelope));
         }
     };
     set(&mut envelope, "skipped", Loaded::Array(skipped));
@@ -1637,7 +1637,7 @@ fn run_chain(
         Err(error) => {
             set(&mut envelope, "status", string(&points("chain_error")));
             set(&mut envelope, "error", string(&error));
-            return (EXIT_CHAIN, envelope);
+            return Ok((EXIT_CHAIN, envelope));
         }
     };
     if order.is_empty() {
@@ -1646,7 +1646,7 @@ fn run_chain(
             "status",
             string(&points("no_chain_for_subcommand")),
         );
-        return (EXIT_OK, envelope);
+        return Ok((EXIT_OK, envelope));
     }
     let mut degraded: Vec<Text> = Vec::new();
     let mut records: Vec<Loaded> = Vec::new();
@@ -1671,7 +1671,7 @@ fn run_chain(
             set(&mut envelope, "status", string(&points("usage_error")));
             set(&mut envelope, "error", string(&error));
             set(&mut envelope, "entries", Loaded::Array(records));
-            return (EXIT_USAGE, envelope);
+            return Ok((EXIT_USAGE, envelope));
         }
         let mut record = entry_base(entry);
         let mut skills: Vec<Loaded> = Vec::new();
@@ -1732,7 +1732,7 @@ fn run_chain(
             set(&mut envelope, "failed_entry", string(eid));
             set(&mut envelope, "error", string(&failed));
             set(&mut envelope, "entries", Loaded::Array(records));
-            return (code, envelope);
+            return Ok((code, envelope));
         }
         set(&mut record, "skills", Loaded::Array(skills.clone()));
         match field(entry, "workbook") {
@@ -1742,7 +1742,7 @@ fn run_chain(
             }
             Some(Loaded::Str(wb)) => {
                 let path = files::join(repo, &pytext::encode(wb).unwrap_or_default());
-                let raw = read_bytes(&path).unwrap_or_default();
+                let raw = read_bytes(&path)?;
                 let text = decode_replace(&raw);
                 if strip_points(&text).is_empty() {
                     let reason = join(&[&say("workbook "), &quoted(wb), &say(" is empty")]);
@@ -1759,7 +1759,7 @@ fn run_chain(
                     set(&mut envelope, "failed_entry", string(eid));
                     set(&mut envelope, "error", string(&reason));
                     set(&mut envelope, "entries", Loaded::Array(records));
-                    return (code, envelope);
+                    return Ok((code, envelope));
                 }
                 let digest = sha256(&raw);
                 set(
@@ -1822,7 +1822,7 @@ fn run_chain(
             Loaded::Array(degraded.iter().map(|id| string(id)).collect()),
         );
     }
-    (EXIT_OK, envelope)
+    Ok((EXIT_OK, envelope))
 }
 
 // ---------------------------------------------------------------------------
@@ -1975,6 +1975,16 @@ fn set_key(entry: &mut Loaded, key: &str, value: Loaded) {
     }
 }
 
+/// `run_chain` on the self-test's readable fixtures: a raised error reads as findings.
+fn run_chain_fixture(repo: &Path, subcommand: &[u32], goal: Option<&[u32]>) -> (u8, Loaded) {
+    run_chain(repo, subcommand, goal, None, None).unwrap_or_else(|_| {
+        (
+            EXIT_FINDINGS,
+            object(vec![("status", string(&points("invalid_manifest")))]),
+        )
+    })
+}
+
 /// `_self_test`, with the script's labels and exit code.
 fn self_test() -> ExitCode {
     let mut failures = 0usize;
@@ -2048,7 +2058,7 @@ fn self_test() -> ExitCode {
         FIXTURE_MANIFEST.as_bytes(),
     );
     expect("fixture manifest is valid", check(&root).is_empty());
-    let (code, env) = run_chain(&root, &points("alpha"), Some(&points("g")), None, None);
+    let (code, env) = run_chain_fixture(&root, &points("alpha"), Some(&points("g")));
     let first = list(get(&env, "entries")).first();
     expect(
         "run invokes the skill then the pstack workbook",
@@ -2161,7 +2171,7 @@ fn self_test() -> ExitCode {
         &files::join(&registry, b"skill-chains.json"),
         pyjson::dumps_indented(&empty).as_bytes(),
     );
-    let (code, env) = run_chain(&root, &points("alpha"), Some(&points("g")), None, None);
+    let (code, env) = run_chain_fixture(&root, &points("alpha"), Some(&points("g")));
     expect(
         "empty workbook is EXIT_WORKBOOK",
         code == EXIT_WORKBOOK
@@ -2171,7 +2181,7 @@ fn self_test() -> ExitCode {
         &files::join(&registry, b"skill-chains.json"),
         FIXTURE_MANIFEST.as_bytes(),
     );
-    let (code, env) = run_chain(&root, &points("alpha"), None, None, None);
+    let (code, env) = run_chain_fixture(&root, &points("alpha"), None);
     expect(
         "missing required goal is EXIT_USAGE",
         code == EXIT_USAGE && text(get(&env, "status")) == Some(points("usage_error").as_slice()),
@@ -2480,7 +2490,7 @@ pub fn run(arguments: &[&[u8]]) -> ExitCode {
                 let message = join(&[
                     &say("argument cmd: invalid choice: "),
                     &quoted(&word_text),
-                    &say(" (choose from 'check', 'resolve', 'run')"),
+                    &say(" (choose from check, resolve, run)"),
                 ]);
                 return cli_error(TOP_USAGE, "skill_chains.py", &message);
             }
@@ -2560,13 +2570,19 @@ pub fn run(arguments: &[&[u8]]) -> ExitCode {
         warn_line("error: --phase must be a positive integer");
         return ExitCode::from(EXIT_USAGE);
     }
-    let (code, out) = run_chain(
+    let (code, out) = match run_chain(
         &repo,
         &subcommand,
         parsed.goal.as_deref(),
         parsed.phase.as_ref(),
         parsed.point.as_deref(),
-    );
+    ) {
+        Ok(done) => done,
+        Err(error) => {
+            warn_text(&join(&[&say("error: "), &error]));
+            return ExitCode::from(EXIT_FINDINGS);
+        }
+    };
     print_json(&out);
     let entries = list(get(&out, "entries"));
     if code == EXIT_OK && !entries.is_empty() {

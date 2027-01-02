@@ -5788,7 +5788,6 @@ class SkillChainsParity(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertEqual(self.assert_same(*args).returncode, 2)
 
-    @unittest.skipUnless(OLDER_PYTHON, "Python 3.13 words an invalid choice differently")
     def test_invalid_choice(self) -> None:
         self.assertEqual(self.assert_same("chek").returncode, 2)
 
